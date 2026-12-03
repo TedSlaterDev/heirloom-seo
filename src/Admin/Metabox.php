@@ -6,6 +6,9 @@ namespace OrchardGrove\HeirloomSeo\Admin;
 use OrchardGrove\HeirloomSeo\ModuleInterface;
 use OrchardGrove\HeirloomSeo\Modules\Schema\SchemaType;
 use OrchardGrove\HeirloomSeo\Settings\Options;
+use OrchardGrove\HeirloomSeo\Support\PostMeta;
+use OrchardGrove\HeirloomSeo\Support\PrimaryCategory;
+use OrchardGrove\HeirloomSeo\Support\Text;
 use WP_Post;
 
 defined( 'ABSPATH' ) || exit;
@@ -33,54 +36,9 @@ final class Metabox implements ModuleInterface {
 	public function __construct( private Options $options ) {}
 
 	public function register(): void {
-		add_action( 'init', [ $this, 'registerMeta' ] );
 		add_action( 'add_meta_boxes', [ $this, 'addBox' ] );
 		add_action( 'save_post', [ $this, 'save' ], 10, 2 );
 		add_action( 'admin_enqueue_scripts', [ $this, 'assets' ] );
-	}
-
-	public function registerMeta(): void {
-		$schema = [
-			'_heirloom_seo_title'       => 'string',
-			'_heirloom_seo_desc'        => 'string',
-			'_heirloom_seo_canonical'   => 'string',
-			'_heirloom_seo_og_image'    => 'string',
-			'_heirloom_seo_schema_type' => 'string',
-			'_heirloom_seo_noindex'     => 'boolean',
-			'_heirloom_seo_nofollow'    => 'boolean',
-			'_heirloom_seo_ai_exclude'  => 'boolean',
-		];
-
-		foreach ( $schema as $key => $type ) {
-			register_post_meta(
-				'',
-				$key,
-				[
-					'type'              => $type,
-					'single'            => true,
-					'show_in_rest'      => true,
-					'auth_callback'     => static fn( $allowed, $meta_key, $object_id ) => current_user_can( 'edit_post', (int) $object_id ),
-					'sanitize_callback' => 'boolean' === $type
-						? static fn( $value ) => (bool) $value
-						: 'sanitize_text_field',
-				]
-			);
-		}
-
-		register_post_meta(
-			'',
-			'_heirloom_seo_jsonld',
-			[
-				'type'              => 'string',
-				'single'            => true,
-				'show_in_rest'      => true,
-				'auth_callback'     => static fn( $allowed, $meta_key, $object_id ) => current_user_can( 'edit_post', (int) $object_id ),
-				'sanitize_callback' => static function ( $value ) {
-					$decoded = json_decode( (string) $value, true );
-					return is_array( $decoded ) ? (string) wp_json_encode( $decoded ) : '';
-				},
-			]
-		);
 	}
 
 	public function addBox(): void {
@@ -99,8 +57,9 @@ final class Metabox implements ModuleInterface {
 	public function render( WP_Post $post ): void {
 		wp_nonce_field( 'heirloom_seo_meta', 'heirloom_seo_nonce' );
 
-		$title     = (string) get_post_meta( $post->ID, '_heirloom_seo_title', true );
-		$desc      = (string) get_post_meta( $post->ID, '_heirloom_seo_desc', true );
+		// As typed: an emoji stored as &#x…; on a utf8mb3 site shows as the emoji.
+		$title     = Text::editable( (string) get_post_meta( $post->ID, '_heirloom_seo_title', true ) );
+		$desc      = Text::editable( (string) get_post_meta( $post->ID, '_heirloom_seo_desc', true ) );
 		$canonical = (string) get_post_meta( $post->ID, '_heirloom_seo_canonical', true );
 		$image     = (string) get_post_meta( $post->ID, '_heirloom_seo_og_image', true );
 		$schema    = (string) get_post_meta( $post->ID, '_heirloom_seo_schema_type', true );
@@ -162,6 +121,8 @@ final class Metabox implements ModuleInterface {
 					</select>
 				</p>
 
+				<?php $this->renderPrimaryCategory( $post ); ?>
+
 				<p class="hseo-checks">
 					<label><input type="hidden" name="_heirloom_seo_noindex" value="0" /><input type="checkbox" name="_heirloom_seo_noindex" value="1" <?php checked( $noindex ); ?> /> <?php esc_html_e( 'Discourage search engines from indexing this (noindex)', 'heirloom-seo' ); ?></label><br />
 					<label><input type="hidden" name="_heirloom_seo_nofollow" value="0" /><input type="checkbox" name="_heirloom_seo_nofollow" value="1" <?php checked( $nofollow ); ?> /> <?php esc_html_e( 'Add nofollow to links on this page', 'heirloom-seo' ); ?></label><br />
@@ -177,6 +138,45 @@ final class Metabox implements ModuleInterface {
 		<?php
 	}
 
+	/**
+	 * Primary category: for a post in two or more categories, which one its
+	 * breadcrumb, %category%, article section and (with %category% in the
+	 * permalinks) URL use. Categories ticked since the screen loaded show
+	 * after the next save.
+	 */
+	private function renderPrimaryCategory( WP_Post $post ): void {
+		$terms = is_object_in_taxonomy( $post->post_type, 'category' ) ? get_the_terms( $post, 'category' ) : false;
+		if ( ! is_array( $terms ) || count( $terms ) < 2 ) {
+			return; // Nothing to choose; a stored pick is kept (save() only writes a posted field).
+		}
+		$picked = (int) get_post_meta( $post->ID, PrimaryCategory::META, true );
+		?>
+		<p>
+			<label for="hseo-primary-category"><strong><?php esc_html_e( 'Primary category', 'heirloom-seo' ); ?></strong></label><br />
+			<select id="hseo-primary-category" name="<?php echo esc_attr( PrimaryCategory::META ); ?>">
+				<option value="0">
+					<?php
+					/* translators: %s: category name. */
+					echo esc_html( sprintf( __( 'Automatic (%s)', 'heirloom-seo' ), $terms[0]->name ) );
+					?>
+				</option>
+				<?php foreach ( $terms as $term ) : ?>
+					<option value="<?php echo esc_attr( (string) $term->term_id ); ?>" <?php selected( $picked, (int) $term->term_id ); ?>><?php echo esc_html( $term->name ); ?></option>
+				<?php endforeach; ?>
+			</select>
+			<span class="description">
+				<?php
+				echo esc_html(
+					str_contains( (string) get_option( 'permalink_structure' ), '%category%' )
+						? __( 'Used for the breadcrumb, the category in titles, the article section and the post’s URL.', 'heirloom-seo' )
+						: __( 'Used for the breadcrumb, the category in titles and the article section.', 'heirloom-seo' )
+				);
+				?>
+			</span>
+		</p>
+		<?php
+	}
+
 	public function save( int $post_id, WP_Post $post ): void {
 		if (
 			! isset( $_POST['heirloom_seo_nonce'] )
@@ -187,12 +187,22 @@ final class Metabox implements ModuleInterface {
 		if ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE ) {
 			return;
 		}
+		// Core saves a revision (on wp_after_insert_post) and Preview Changes an
+		// autosave, each through wp_insert_post(), so save_post fires again with
+		// the same $_POST. Meta writes for a revision land on its parent: the
+		// revision has no categories, so the primary category was deleted on
+		// every Classic-editor content edit, and a preview wrote the box's
+		// unsaved values to the live post. Only the post's own save counts.
+		if ( 'revision' === $post->post_type ) { // Autosaves too.
+			return;
+		}
 		if ( ! current_user_can( 'edit_post', $post_id ) ) {
 			return;
 		}
 
 		foreach ( self::TEXT_FIELDS as $key ) {
-			$value = isset( $_POST[ $key ] ) ? sanitize_text_field( wp_unslash( $_POST[ $key ] ) ) : '';
+			$raw   = isset( $_POST[ $key ] ) ? wp_unslash( $_POST[ $key ] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- sanitized on the next line.
+			$value = in_array( $key, PostMeta::TEMPLATE_FIELDS, true ) ? Text::template( $raw ) : sanitize_text_field( $raw );
 			if ( '_heirloom_seo_canonical' === $key && '' !== $value ) {
 				$value = esc_url_raw( $value );
 			}
@@ -208,6 +218,16 @@ final class Metabox implements ModuleInterface {
 				update_post_meta( $post_id, $key, 1 );
 			} else {
 				delete_post_meta( $post_id, $key );
+			}
+		}
+
+		// Only when the box showed the field (a post in two or more categories).
+		if ( isset( $_POST[ PrimaryCategory::META ] ) ) {
+			$term_id = absint( wp_unslash( $_POST[ PrimaryCategory::META ] ) );
+			if ( $term_id > 0 && has_term( $term_id, 'category', $post_id ) ) {
+				update_post_meta( $post_id, PrimaryCategory::META, $term_id );
+			} else {
+				delete_post_meta( $post_id, PrimaryCategory::META );
 			}
 		}
 

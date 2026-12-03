@@ -333,6 +333,10 @@ final class VisibilityTest extends TestCase {
 	/** @return array<int,array{status:string,label:string,detail:string}> */
 	private function configChecks( string $env ): array {
 		Functions\when( 'wp_get_environment_type' )->justReturn( $env );
+		// The sitemap health rows (0.7.34): a writable cache, no News category.
+		Functions\when( 'wp_upload_dir' )->justReturn( [ 'basedir' => sys_get_temp_dir() . '/hseo-visibility-none' ] );
+		Functions\when( 'wp_is_writable' )->justReturn( true );
+		Functions\when( 'get_term_by' )->justReturn( false );
 		return ( new Audit( new Options() ) )->configChecks();
 	}
 
@@ -379,6 +383,24 @@ final class VisibilityTest extends TestCase {
 		self::assertNull( self::finding( $checks, 'Search engine visibility' ) );
 		self::assertSame( 'ok', self::finding( $checks, 'XML sitemap' )['status'] );
 		self::assertSame( 'ok', self::finding( $checks, 'IndexNow' )['status'] );
+	}
+
+	public function testSeoHealthWarnsAboutYoastCodesHeirloomIsntPrinting(): void {
+		$this->store['wpseo']                              = [ 'googleverify' => 'abc-123', 'msverify' => '0A1B' ];
+		$this->store[ Options::OPTION ]['verification'] = [ 'bing' => '0A1B' ];
+
+		self::assertSame(
+			[
+				'status' => 'warn',
+				'label'  => 'Site verification',
+				'detail' => 'Yoast SEO has site verification codes for Google that Heirloom SEO isn’t printing. A search console verified by its meta tag can drop the site’s verified ownership. Carry them over under Tools → Carry over Yoast SEO settings.',
+			],
+			self::finding( $this->configChecks( 'production' ), 'Site verification' )
+		);
+		self::assertArrayNotHasKey( 'google', $this->store[ Options::OPTION ]['verification'], 'the check writes nothing' );
+
+		$this->store[ Options::OPTION ]['verification']['google'] = 'my-own-code';
+		self::assertNull( self::finding( $this->configChecks( 'production' ), 'Site verification' ), 'a code entered in Heirloom stands' );
 	}
 
 	public function testAuditSkipsTheHttpChecksThatWouldOnly404WhileDiscouraged(): void {

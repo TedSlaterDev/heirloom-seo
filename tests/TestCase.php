@@ -23,6 +23,10 @@ abstract class TestCase extends BaseTestCase {
 		Functions\when( 'apply_filters' )->returnArg( 2 );
 		Functions\when( 'wp_strip_all_tags' )->alias( static fn( $s ) => trim( wp_strip_all_tags_fallback( (string) $s ) ) );
 		Functions\when( 'home_url' )->alias( static fn( $path = '' ) => 'https://example.com' . $path );
+		Functions\when( 'current_theme_supports' )->justReturn( false );
+		Functions\when( 'get_taxonomy' )->justReturn( false );
+		Functions\when( 'is_taxonomy_viewable' )->justReturn( true );
+		Functions\when( 'wp_kses_post' )->returnArg( 1 );
 	}
 
 	protected function tearDown(): void {

@@ -41,6 +41,9 @@ final class ImagesTest extends TestCase {
 
 	private string $baseurl = self::UPLOADS;
 
+	/** @var string[] Folders uploadsDir() made, removed in tearDown(). */
+	private array $tempDirs = [];
+
 	protected function setUp(): void {
 		parent::setUp();
 		Images::flush();
@@ -51,6 +54,7 @@ final class ImagesTest extends TestCase {
 
 		Functions\when( 'get_option' )->alias( fn( $name, $fallback = false ) => $this->store[ $name ] ?? $fallback );
 		Functions\when( 'wp_get_upload_dir' )->alias( fn() => [ 'baseurl' => $this->baseurl ] );
+		Functions\when( 'wp_parse_url' )->alias( static fn( $url, $part = -1 ) => parse_url( $url, $part ) );
 		foreach ( [ 'is_404', 'is_search', 'is_front_page' ] as $fn ) {
 			Functions\when( $fn )->justReturn( false );
 		}
@@ -65,6 +69,14 @@ final class ImagesTest extends TestCase {
 	protected function tearDown(): void {
 		Images::flush();
 		unset( $GLOBALS['wpdb'] );
+		foreach ( $this->tempDirs as $root ) {
+			$files = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $root, \FilesystemIterator::SKIP_DOTS ), \RecursiveIteratorIterator::CHILD_FIRST );
+			foreach ( $files as $file ) {
+				$file->isDir() ? rmdir( $file->getPathname() ) : unlink( $file->getPathname() );
+			}
+			rmdir( $root );
+		}
+		$this->tempDirs = [];
 		// parent::tearDown() verifies the Mockery expectations; count them as assertions.
 		$this->addToAssertionCount( Mockery::getContainer()->mockery_getExpectationCount() );
 		parent::tearDown();
@@ -564,7 +576,505 @@ final class ImagesTest extends TestCase {
 		Images::registerCacheInvalidation();
 	}
 
+	// Content images (0.7.38) ---------------------------------------------
+	// A post with no featured image and no override shares its first content
+	// image. As a bare URL it had no og:image:width/height, and Facebook showed
+	// the first share of a new image with no picture.
+
+	public function testContentImageWithCoresClassUsesItsAttachmentWithoutALookup(): void {
+		$this->stubPostMeta( [ 42 => '2026/09/photo.jpg' ] );
+		$this->stubImageAttachments( [ 42 => $this->photoMeta() ] );
+		Functions\expect( 'get_transient' )->never();
+		Functions\expect( 'attachment_url_to_postid' )->never();
+
+		$image = $this->contentImage( '<!-- wp:image {"id":42,"sizeSlug":"large"} --><figure class="wp-block-image size-large"><img src="' . self::UPLOADS . '/2026/09/photo-1024x683.jpg" alt="Tag alt" class="wp-image-42"/></figure><!-- /wp:image -->' );
+
+		$this->assertSame(
+			[
+				'url'    => self::UPLOADS . '/att-42-heirloom_og.png',
+				'width'  => 1200,
+				'height' => 630,
+				'alt'    => 'Logo',
+			],
+			$image
+		);
+	}
+
+	public function testContentImageFromAGenerateBlocksImageBlockUsesItsMediaId(): void {
+		$this->stubPostMeta( [ 42 => '2026/09/photo.jpg' ] );
+		$this->stubImageAttachments( [ 42 => $this->photoMeta() ] );
+		Functions\expect( 'get_transient' )->never();
+		Functions\expect( 'attachment_url_to_postid' )->never();
+
+		$media  = '<!-- wp:generateblocks/media {"uniqueId":"d571b71d","tagName":"img","mediaId":42,"htmlAttributes":{"alt":"A","src":"x"}} --><img class="gb-media-d571b71d" alt="A" src="' . self::UPLOADS . '/2026/09/photo.jpg"/><!-- /wp:generateblocks/media -->';
+		$legacy = '<!-- wp:generateblocks/image {"uniqueId":"ab12","mediaId":"42","sizeSlug":"large"} --><figure class="gb-block-image gb-block-image-ab12"><img class="gb-image gb-image-ab12" src="' . self::UPLOADS . '/2026/09/photo-1024x683.jpg" alt=""/></figure><!-- /wp:generateblocks/image -->';
+
+		$this->assertSame( self::UPLOADS . '/att-42-heirloom_og.png', $this->contentImage( $media )['url'] );
+		Images::flush();
+		$this->assertSame( self::UPLOADS . '/att-42-heirloom_og.png', $this->contentImage( $legacy, 8 )['url'] );
+	}
+
+	public function testAMediaIdOnAnotherBlockIsNotTheImages(): void {
+		// The img sits in an HTML block after a GenerateBlocks image block: the last
+		// block opened before the tag is the HTML block, so the mediaId isn't read.
+		$this->stubPostMeta();
+		Functions\expect( 'wp_attachment_is_image' )->never();
+		Functions\expect( 'get_transient' )->once()->andReturn( [ 'id' => 0 ] );
+
+		$content = '<!-- wp:generateblocks/media {"uniqueId":"d5","mediaId":42} /--><!-- wp:html --><img src="' . self::UPLOADS . '/2026/09/other.jpg"/><!-- /wp:html -->';
+
+		$this->assertSame( self::UPLOADS . '/2026/09/other.jpg', $this->contentImage( $content )['url'] );
+	}
+
+	public function testAMarkupIdWhoseAttachmentLacksTheFileIsNotTrusted(): void {
+		// The src was swapped after the image was inserted, or the post was imported
+		// with another site's IDs: fall through to the URL lookup.
+		$this->stubPostMeta( [ 42 => '2026/09/photo.jpg' ] );
+		$this->stubImageAttachments( [ 42 => $this->photoMeta() ] );
+		$other = self::UPLOADS . '/2026/09/sunset.jpg';
+		Functions\expect( 'get_transient' )->once()->andReturn( false );
+		Functions\expect( 'attachment_url_to_postid' )->once()->with( $other )->andReturn( 0 );
+		Functions\expect( 'set_transient' )->once()->andReturn( true );
+
+		$image = $this->contentImage( '<img class="wp-image-42" src="' . $other . '">' );
+
+		$this->assertSame( $other, $image['url'] );
+		$this->assertSame( 0, $image['width'] );
+	}
+
+	public function testContentImageAtItsFullUrlIsLookedUpOnce(): void {
+		$this->stubPostMeta( [ 42 => '2026/09/photo.jpg' ] );
+		$this->stubAttachments( 42 );
+		$full = self::UPLOADS . '/2026/09/photo.jpg';
+		Functions\expect( 'get_transient' )->once()->andReturn( false );
+		Functions\expect( 'attachment_url_to_postid' )->once()->with( $full )->andReturn( 42 );
+		Functions\expect( 'set_transient' )->once()->andReturn( true );
+		Functions\expect( 'wp_get_attachment_metadata' )->never(); // Filed at that exact path: nothing to check.
+
+		$image = $this->contentImage( '<img src="' . $full . '" alt="">' );
+
+		$this->assertSame( [ self::UPLOADS . '/att-42-heirloom_og.png', 1200, 630 ], [ $image['url'], $image['width'], $image['height'] ] );
+	}
+
+	public function testContentImageAtAGeneratedSizeFindsTheImageItWasMadeFrom(): void {
+		$this->stubPostMeta( [ 42 => '2026/09/photo.jpg' ] );
+		$this->stubImageAttachments( [ 42 => $this->photoMeta() ] );
+		$sized = self::UPLOADS . '/2026/09/photo-1024x683.jpg';
+		$full  = self::UPLOADS . '/2026/09/photo.jpg';
+		Functions\expect( 'get_transient' )->twice()->andReturn( false );
+		Functions\expect( 'attachment_url_to_postid' )->once()->with( $sized )->andReturn( 0 );
+		Functions\expect( 'attachment_url_to_postid' )->once()->with( $full )->andReturn( 42 );
+		Functions\expect( 'set_transient' )->twice()->andReturn( true );
+
+		$image = $this->contentImage( '<p>Intro</p><img src="' . $sized . '?v=3" alt="">' );
+
+		$this->assertSame( self::UPLOADS . '/att-42-heirloom_og.png', $image['url'] );
+	}
+
+	public function testContentImageAtAGeneratedSizeOfABigUploadFindsTheScaledCopy(): void {
+		$scaled_meta = [
+			'file'           => '2026/09/big-scaled.jpg',
+			'original_image' => 'big.jpg',
+			'sizes'          => [ 'large' => [ 'file' => 'big-1024x683.jpg' ] ],
+		];
+		$this->stubPostMeta( [ 42 => '2026/09/big-scaled.jpg' ] );
+		$this->stubImageAttachments( [ 42 => $scaled_meta ] );
+		Functions\expect( 'get_transient' )->times( 3 )->andReturn( false );
+		Functions\expect( 'attachment_url_to_postid' )->once()->with( self::UPLOADS . '/2026/09/big-1024x683.jpg' )->andReturn( 0 );
+		Functions\expect( 'attachment_url_to_postid' )->once()->with( self::UPLOADS . '/2026/09/big.jpg' )->andReturn( 0 );
+		Functions\expect( 'attachment_url_to_postid' )->once()->with( self::UPLOADS . '/2026/09/big-scaled.jpg' )->andReturn( 42 );
+		Functions\expect( 'set_transient' )->times( 3 )->andReturn( true );
+
+		$image = $this->contentImage( '<img src="' . self::UPLOADS . '/2026/09/big-1024x683.jpg">' );
+
+		$this->assertSame( self::UPLOADS . '/att-42-heirloom_og.png', $image['url'] );
+	}
+
+	public function testAMarkupIdMatchesABigUploadsOriginalFile(): void {
+		// Content can show the upload as it was before core made "-scaled".
+		$this->stubPostMeta( [ 42 => '2026/09/big-scaled.jpg' ] );
+		$this->stubImageAttachments(
+			[
+				42 => [
+					'file'           => '2026/09/big-scaled.jpg',
+					'original_image' => 'big.jpg',
+					'sizes'          => [],
+				],
+			]
+		);
+		Functions\expect( 'get_transient' )->never();
+
+		$this->assertSame( self::UPLOADS . '/att-42-heirloom_og.png', $this->contentImage( '<img class="alignnone wp-image-42" src="' . self::UPLOADS . '/2026/09/big.jpg">' )['url'] );
+	}
+
+	public function testContentImageAtTheScaledFileIsLookedUpOnce(): void {
+		$this->stubPostMeta( [ 42 => '2026/09/big-scaled.jpg' ] );
+		$this->stubAttachments( 42 );
+		$scaled = self::UPLOADS . '/2026/09/big-scaled.jpg';
+		Functions\expect( 'get_transient' )->once()->andReturn( false );
+		Functions\expect( 'attachment_url_to_postid' )->once()->with( $scaled )->andReturn( 42 );
+		Functions\expect( 'set_transient' )->once()->andReturn( true );
+
+		$this->assertSame( self::UPLOADS . '/att-42-heirloom_og.png', $this->contentImage( '<img src="' . $scaled . '">' )['url'] );
+	}
+
+	public function testAGuessedOriginalThatIsAnotherImageIsNotUsed(): void {
+		// "photo.jpg" exists, but "photo-1024x683.jpg" is not one of its sizes
+		// (say it was uploaded on its own): keep the URL, with its size from disk.
+		$dir = $this->uploadsDir();
+		$this->writePng( $dir . '/2026/09/photo-1024x683.jpg', 1024, 683 );
+		$this->stubPostMeta( [ 42 => '2026/09/photo.jpg' ] );
+		$this->stubImageAttachments( [ 42 => [ 'file' => '2026/09/photo.jpg', 'sizes' => [] ] ] );
+		Functions\when( 'get_transient' )->justReturn( false );
+		Functions\when( 'set_transient' )->justReturn( true );
+		Functions\when( 'attachment_url_to_postid' )->alias( static fn( $url ) => str_ends_with( $url, '/photo.jpg' ) ? 42 : 0 );
+
+		$image = $this->contentImage( '<img src="' . self::UPLOADS . '/2026/09/photo-1024x683.jpg" alt="Tag &amp; alt">' );
+
+		$this->assertSame(
+			[
+				'url'    => self::UPLOADS . '/2026/09/photo-1024x683.jpg',
+				'width'  => 1024,
+				'height' => 683,
+				'alt'    => 'Tag & alt',
+			],
+			$image
+		);
+	}
+
+	public function testUnmappedLocalContentImageGetsItsSizeFromDisk(): void {
+		$dir = $this->uploadsDir();
+		$this->writePng( $dir . '/2026/11/hero.webp', 1200, 800 ); // getimagesize() reads the header, not the extension.
+		$this->stubPostMeta();
+		Functions\expect( 'get_transient' )->never(); // An http URL on an https site: core's lookup can't match it either.
+		Functions\expect( 'attachment_url_to_postid' )->never();
+
+		$src   = 'http://example.com/wp-content/uploads/2026/11/hero.webp?ver=2'; // Scheme and query differ from the uploads URL.
+		$image = $this->contentImage( '<img data-src="lazy.gif" alt="Hero" src="' . $src . '" srcset="x 2x">' );
+
+		$this->assertSame(
+			[
+				'url'    => $src,
+				'width'  => 1200,
+				'height' => 800,
+				'alt'    => 'Hero',
+			],
+			$image
+		);
+	}
+
+	public function testExternalContentImageIsLeftAsItWas(): void {
+		$this->uploadsDir( false );
+		Functions\when( 'get_post_meta' )->justReturn( '' );
+		Functions\expect( 'get_transient' )->never();
+		Functions\expect( 'attachment_url_to_postid' )->never();
+		Functions\expect( 'wp_getimagesize' )->never();
+
+		$image = $this->contentImage( '<img src="' . self::EXTERNAL . '" alt="Logo elsewhere">' );
+
+		$this->assertSame(
+			[
+				'url'    => self::EXTERNAL,
+				'width'  => 0,
+				'height' => 0,
+				'alt'    => 'Logo elsewhere',
+			],
+			$image
+		);
+	}
+
+	public function testAContentPathOutOfUploadsIsNeverRead(): void {
+		$dir = $this->uploadsDir( false );
+		mkdir( $dir . '/2026' ); // So the path really resolves to the file outside.
+		$this->writePng( dirname( $dir ) . '/outside.png', 10, 10 );
+		$this->assertFileExists( $dir . '/2026/../../outside.png' );
+		$this->stubPostMeta();
+		Functions\when( 'get_transient' )->justReturn( [ 'id' => 0 ] );
+		Functions\expect( 'wp_getimagesize' )->never();
+
+		$image = $this->contentImage( '<img src="' . self::UPLOADS . '/2026/../../outside.png">' );
+
+		$this->assertSame( 0, $image['width'] );
+	}
+
+	public function testAnImgWithNoSrcIsSkipped(): void {
+		$this->stubPostMeta();
+		Functions\when( 'get_transient' )->justReturn( [ 'id' => 0 ] );
+
+		$this->assertSame( self::EXTERNAL, $this->contentImage( '<img data-src="a.jpg" alt="x"><IMG SRC=\'' . self::EXTERNAL . '\'>' )['url'] );
+		Images::flush();
+		$this->assertNull( $this->contentImage( '<img src="" alt="empty">' ), 'no usable image: on to the default image (none here)' );
+	}
+
+	public function testContentImageSizesReachOgTwitterAndSchemaAlike(): void {
+		// The real call path for a page whose only picture is an unmapped hero.
+		$dir = $this->uploadsDir();
+		$this->writePng( $dir . '/2026/11/hero.webp', 1200, 800 );
+		Functions\when( 'has_image_size' )->alias( static fn( $name ) => in_array( $name, [ 'heirloom_og', 'heirloom_twitter' ], true ) );
+		$this->stubPostMeta();
+		Functions\when( 'get_post_thumbnail_id' )->justReturn( 0 );
+		Functions\expect( 'get_transient' )->once()->andReturn( [ 'id' => 0 ] );
+
+		$src                           = self::UPLOADS . '/2026/11/hero.webp';
+		$this->store['heirloom_seo']   = [];
+		$this->queried                 = new WP_Post(
+			[
+				'ID'           => 7,
+				'post_content' => '<img src="' . $src . '" alt="Hero">',
+			]
+		);
+		$context = new Context();
+		$options = new Options();
+		$meta    = new Meta( $options );
+		$schema  = new Schema( $options );
+
+		$og      = ( fn( $c ) => $this->ogImage( $c ) )->call( $meta, $context );
+		$twitter = ( fn( $c ) => $this->twitterImage( $c ) )->call( $meta, $context );
+		$primary = ( fn( $c ) => $this->primaryImage( $c, 'https://example.com/p/' ) )->call( $schema, $context );
+
+		$this->assertSame( [ $src, 1200, 800, 'Hero' ], [ $og['url'], $og['width'], $og['height'], $og['alt'] ] );
+		$this->assertSame( $og, $twitter );
+		$this->assertSame( [ $src, 1200, 800, 'Hero' ], [ $primary['url'], $primary['width'], $primary['height'], $primary['caption'] ] );
+	}
+
+	// A size with no file (0.7.39) ------------------------------------------
+	// wp_get_attachment_image_src() for a size the attachment has no file for
+	// returns the full file, flagged not intermediate, with its width and height
+	// shrunk to fit the size's box: a 1000x667 file came out as 945x630.
+
+	public function testASizeWithNoFileTakesTheFullFilesRealSize(): void {
+		$full  = self::UPLOADS . '/2026/11/desk.webp';
+		$calls = $this->stubImageSrc(
+			[
+				'heirloom_og' => [ $full, 945, 630, false ],
+				'full'        => [ $full, 1000, 667, false ],
+			]
+		);
+
+		$image = $this->featuredImage( 'heirloom_og' );
+
+		$this->assertSame( [ $full, 1000, 667 ], [ $image['url'], $image['width'], $image['height'] ] );
+		$this->assertSame( [ 'full', 'heirloom_og', 'full' ], $calls->sizes ); // The first checks the ID names an image (0.7.40).
+	}
+
+	public function testASizeWithAFileKeepsItsOwnNumbers(): void {
+		// Including a crop made by upscale_crops, or core's 1000x630 trim of a
+		// 1000x667 upload: an intermediate file, whose size is its own.
+		$calls = $this->stubImageSrc(
+			[
+				'heirloom_og' => [ self::UPLOADS . '/2026/11/desk-1200x630.webp', 1200, 630, true ],
+				'full'        => [ self::UPLOADS . '/2026/11/desk.webp', 1000, 667, false ],
+			]
+		);
+
+		$image = $this->featuredImage( 'heirloom_og' );
+
+		$this->assertSame( [ self::UPLOADS . '/2026/11/desk-1200x630.webp', 1200, 630 ], [ $image['url'], $image['width'], $image['height'] ] );
+		$this->assertSame( [ 'full', 'heirloom_og' ], $calls->sizes ); // 'full' checks the ID names an image (0.7.40); not asked again.
+	}
+
+	public function testAResizedCopyFromAFilterIsLeftAsItAnswered(): void {
+		// An image_downsize filter (a CDN) serving a resized copy at another URL,
+		// not flagged intermediate: its numbers describe that copy.
+		$this->stubImageSrc(
+			[
+				'heirloom_og' => [ 'https://cdn.example.net/desk.webp?resize=1200,630', 1200, 630, false ],
+				'full'        => [ self::UPLOADS . '/2026/11/desk.webp', 1000, 667, false ],
+			]
+		);
+
+		$image = $this->featuredImage( 'heirloom_og' );
+
+		$this->assertSame( [ 'https://cdn.example.net/desk.webp?resize=1200,630', 1200, 630 ], [ $image['url'], $image['width'], $image['height'] ] );
+	}
+
+	public function testTheFullSizeIsAskedForOnce(): void {
+		$calls = $this->stubImageSrc( [ 'full' => [ self::UPLOADS . '/2026/11/desk.webp', 1000, 667, false ] ] );
+
+		$image = $this->featuredImage( 'full' );
+
+		$this->assertSame( [ 1000, 667 ], [ $image['width'], $image['height'] ] );
+		$this->assertSame( [ 'full', 'full' ], $calls->sizes ); // The ID check (0.7.40), then the tag: no third ask.
+	}
+
+	public function testTheXSizeWithNoFileAlsoTakesTheRealSize(): void {
+		// 1500x1000 with no 1600x900 file is shrunk to 1350x900 by core.
+		$full = self::UPLOADS . '/2026/11/wide.jpg';
+		$this->stubImageSrc(
+			[
+				'heirloom_twitter' => [ $full, 1350, 900, false ],
+				'full'             => [ $full, 1500, 1000, false ],
+			]
+		);
+
+		$image = $this->featuredImage( 'heirloom_twitter' );
+
+		$this->assertSame( [ 1500, 1000 ], [ $image['width'], $image['height'] ] );
+	}
+
+	// An ID that names no image (0.7.40) ------------------------------------
+	// A featured image, override or default whose attachment was deleted (or an
+	// ID naming some other post) printed no og:image and stopped every fallback.
+
+	public function testAFeaturedImageThatIsGoneFallsBackToTheContentImage(): void {
+		$this->stubGone( 66 );
+		$this->stubPostMeta();
+		Functions\when( 'get_transient' )->justReturn( [ 'id' => 0 ] );
+		Functions\when( 'get_post_thumbnail_id' )->justReturn( 66 );
+		$this->store['heirloom_seo'] = [];
+		$this->queried               = new WP_Post(
+			[
+				'ID'           => 7,
+				'post_content' => '<img src="' . self::EXTERNAL . '" alt="Inline">',
+			]
+		);
+
+		$this->assertSame( self::EXTERNAL, Images::forContext( new Context(), new Options(), 'heirloom_og' )['url'] );
+	}
+
+	public function testAFeaturedImageThatIsGoneFallsBackToTheDefaultImage(): void {
+		$this->stubGone( 66 );
+		$this->stubPostMeta();
+		Functions\when( 'get_post_thumbnail_id' )->justReturn( 66 );
+
+		$image = Images::forContext( $this->postContext( 7 ), $this->defaultImage( '77' ), 'heirloom_og' );
+
+		$this->assertSame( [ self::UPLOADS . '/att-77-heirloom_og.png', 1200, 630 ], [ $image['url'], $image['width'], $image['height'] ] );
+	}
+
+	public function testAnOverrideThatIsGoneFallsBackToTheFeaturedImage(): void {
+		$this->stubGone( 66 );
+		Functions\when( 'get_post_meta' )->alias( static fn( $id, $key ) => '_heirloom_seo_og_image' === $key ? '66' : '' );
+		Functions\when( 'get_post_thumbnail_id' )->justReturn( 42 );
+		Functions\expect( 'get_transient' )->never(); // An ID is never looked up as a URL.
+
+		$this->assertSame( self::UPLOADS . '/att-42-heirloom_og.png', Images::forContext( $this->postContext( 7 ), $this->defaultImage( '' ), 'heirloom_og' )['url'] );
+	}
+
+	public function testAZeroOverrideIsNoOverrideNotAUrl(): void {
+		// It was taken as a URL and printed og:image "http://0".
+		Functions\when( 'get_post_meta' )->alias( static fn( $id, $key ) => '_heirloom_seo_og_image' === $key ? '0' : '' );
+		Functions\when( 'get_post_thumbnail_id' )->justReturn( 0 );
+		Functions\expect( 'get_transient' )->never();
+
+		$this->assertSame( self::UPLOADS . '/att-77-heirloom_og.png', Images::forContext( $this->postContext( 7 ), $this->defaultImage( '77' ), 'heirloom_og' )['url'] );
+	}
+
+	public function testADefaultImageThatIsGoneFallsBackToTheSiteIcon(): void {
+		$this->stubGone( 66 );
+		$this->stubPostMeta();
+		$this->store['site_icon'] = 88;
+
+		$this->assertSame( self::UPLOADS . '/att-88-heirloom_og.png', Images::forContext( $this->homeContext(), $this->defaultImage( '66' ), 'heirloom_og' )['url'] );
+	}
+
+	public function testAZeroDefaultIsNoDefault(): void {
+		$this->stubPostMeta();
+		Functions\expect( 'get_transient' )->never();
+
+		$this->assertNull( Images::forContext( $this->homeContext(), $this->defaultImage( '0' ), 'heirloom_og' ) );
+	}
+
 	// Helpers ---------------------------------------------------------------
+
+	/** wp_get_attachment_image_src() as for deleted attachments: nothing for these IDs, the usual answer for others. */
+	private function stubGone( int ...$ids ): void {
+		Functions\when( 'wp_get_attachment_image_src' )->alias(
+			static fn( $id, $size ) => in_array( (int) $id, $ids, true ) ? false : [ self::UPLOADS . "/att-{$id}-{$size}.png", 1200, 630 ]
+		);
+	}
+
+	/**
+	 * wp_get_attachment_image_src() answering per size (false for others); the
+	 * returned object's ->sizes lists the sizes asked for, in order.
+	 *
+	 * @param array<string,array{0:string,1:int,2:int,3:bool}> $answers
+	 */
+	private function stubImageSrc( array $answers ): object {
+		$calls = (object) [ 'sizes' => [] ];
+		Functions\when( 'wp_get_attachment_image_src' )->alias(
+			static function ( $id, $size ) use ( $answers, $calls ) {
+				$calls->sizes[] = $size;
+				return $answers[ $size ] ?? false;
+			}
+		);
+		return $calls;
+	}
+
+	/** The share image at $size of a post whose featured image is attachment 42. */
+	private function featuredImage( string $size ): ?array {
+		$this->stubPostMeta();
+		Functions\when( 'get_post_thumbnail_id' )->justReturn( 42 );
+		$this->store['heirloom_seo'] = [];
+		$this->queried               = new WP_Post( [ 'ID' => 7 ] );
+		return Images::forContext( new Context(), new Options(), $size );
+	}
+
+	/** The share image (og size) of a post whose content is given, and nothing else set. */
+	private function contentImage( string $content, int $id = 7 ): ?array {
+		Functions\when( 'get_post_thumbnail_id' )->justReturn( 0 );
+		$this->store['heirloom_seo'] = [];
+		$this->queried               = new WP_Post(
+			[
+				'ID'           => $id,
+				'post_content' => $content,
+			]
+		);
+		return Images::forContext( new Context(), new Options(), 'heirloom_og' );
+	}
+
+	/** @return array<string,mixed> Attachment metadata for 2026/09/photo.jpg and two generated sizes. */
+	private function photoMeta(): array {
+		return [
+			'file'  => '2026/09/photo.jpg',
+			'sizes' => [
+				'large'       => [ 'file' => 'photo-1024x683.jpg' ],
+				'heirloom_og' => [ 'file' => 'photo-1200x630.jpg' ],
+			],
+		];
+	}
+
+	/**
+	 * For tests that make no count claim about these: the given IDs are image
+	 * attachments with this metadata.
+	 *
+	 * @param array<int,array<string,mixed>> $meta
+	 */
+	private function stubImageAttachments( array $meta ): void {
+		$this->stubAttachments( ...array_keys( $meta ) );
+		Functions\when( 'wp_attachment_is_image' )->alias( static fn( $id ) => isset( $meta[ (int) $id ] ) );
+		Functions\when( 'wp_get_attachment_metadata' )->alias( static fn( $id ) => $meta[ (int) $id ] ?? false );
+	}
+
+	/**
+	 * A real uploads folder for size-from-disk tests; wp_get_upload_dir() names
+	 * it. Pass false to leave wp_getimagesize() unstubbed, for a test that
+	 * expects it never to run (a when() stub would win over that expect()).
+	 */
+	private function uploadsDir( bool $readable = true ): string {
+		$root = sys_get_temp_dir() . '/hseo-uploads-' . getmypid() . '-' . bin2hex( random_bytes( 4 ) );
+		$dir  = $root . '/uploads';
+		mkdir( $dir, 0777, true );
+		$this->tempDirs[] = $root;
+		Functions\when( 'wp_get_upload_dir' )->alias(
+			fn() => [
+				'baseurl' => $this->baseurl,
+				'basedir' => $dir,
+			]
+		);
+		if ( $readable ) {
+			Functions\when( 'wp_getimagesize' )->alias( static fn( $file ) => @getimagesize( $file ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- as core's wrapper does.
+		}
+		return $dir;
+	}
+
+	/** Just the PNG header getimagesize() reads: any width and height, no pixels needed. */
+	private function writePng( string $file, int $width, int $height ): void {
+		if ( ! is_dir( dirname( $file ) ) ) {
+			mkdir( dirname( $file ), 0777, true );
+		}
+		file_put_contents( $file, "\x89PNG\r\n\x1a\n" . pack( 'N', 13 ) . 'IHDR' . pack( 'NN', $width, $height ) . "\x08\x02\x00\x00\x00" . pack( 'N', 0 ) );
+	}
 
 	private function assertStaleEntryIsReplaced( ?WP_Post $post ): void {
 		$this->stubPostMeta(

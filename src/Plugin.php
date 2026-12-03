@@ -5,6 +5,7 @@ namespace OrchardGrove\HeirloomSeo;
 
 use OrchardGrove\HeirloomSeo\Admin\AuthorFields;
 use OrchardGrove\HeirloomSeo\Admin\Metabox;
+use OrchardGrove\HeirloomSeo\Admin\TermFields;
 use OrchardGrove\HeirloomSeo\Audit\Screen;
 use OrchardGrove\HeirloomSeo\Cli\Commands;
 use OrchardGrove\HeirloomSeo\Migration\Ajax;
@@ -26,6 +27,9 @@ use OrchardGrove\HeirloomSeo\Settings\Options;
 use OrchardGrove\HeirloomSeo\Settings\SettingsPage;
 use OrchardGrove\HeirloomSeo\Support\FileCache;
 use OrchardGrove\HeirloomSeo\Support\Images;
+use OrchardGrove\HeirloomSeo\Support\PostMeta;
+use OrchardGrove\HeirloomSeo\Support\PrimaryCategory;
+use OrchardGrove\HeirloomSeo\Support\TermMeta;
 use OrchardGrove\HeirloomSeo\Support\Visibility;
 
 defined( 'ABSPATH' ) || exit;
@@ -94,6 +98,7 @@ final class Plugin {
 			$modules[] = new SettingsPage( $o );
 			$modules[] = new Metabox( $o );
 			$modules[] = new AuthorFields();
+			$modules[] = new TermFields();
 			$modules[] = new Ajax();
 			$modules[] = new Screen( $o );
 		}
@@ -102,10 +107,20 @@ final class Plugin {
 			$module->register();
 		}
 
+		// Per-post meta keys and their sanitizers, on every request type: they are
+		// written from the post box, but also from WP-CLI, cron and REST.
+		add_action( 'init', [ PostMeta::class, 'register' ] );
+		add_action( 'init', [ TermMeta::class, 'register' ] );
+
 		// Share-image URL lookups are remembered across requests; forget an entry
 		// when the attachment behind its URL is uploaded, re-filed or deleted.
 		// Wired everywhere — uploads also arrive over REST, WP-CLI and cron.
 		Images::registerCacheInvalidation();
+
+		// With %category% in the permalink structure, a post's URL uses its
+		// primary category, as under Yoast. Core applies this filter only for
+		// such a structure; everywhere, so admin links match the front end.
+		add_filter( 'post_link_category', [ PrimaryCategory::class, 'linkCategory' ], 10, 3 );
 
 		// IndexNow key-file lifecycle — wired unconditionally (unlike the module
 		// itself) so turning IndexNow off, or rotating the key, still reconciles
@@ -133,14 +148,24 @@ final class Plugin {
 			Commands::register();
 		}
 
-		// On version change, re-flush rewrites and clear cached sitemaps so new
-		// routes and output-format changes take effect without reactivation. Gated
-		// to back-end requests so none of this (DB writes, file ops) hits the front end.
+		// On version change, re-flush rewrites so new routes work without
+		// reactivation. Gated to back-end requests so none of this (DB writes,
+		// file ops) hits the front end.
+		//
+		// Sitemap pages are left alone (0.7.32): until then every update marked
+		// them all stale, and on a big site crawlers then had hundreds rebuilt
+		// through the build slots, getting old copies with a 60 s max-age
+		// meanwhile. A page written by older code ends without the current
+		// Sitemaps::FORMAT_MARK and is never served as fresh, so a release that
+		// fills pages differently changes the mark instead. Only the index is
+		// rebuilt: one cheap file, and it is where a release that changes which
+		// sitemaps exist shows.
 		if ( ( is_admin() || wp_doing_cron() || ( defined( 'WP_CLI' ) && WP_CLI ) )
 			&& get_option( 'heirloom_seo_version' ) !== HEIRLOOM_SEO_VERSION ) {
 			update_option( 'heirloom_seo_version', HEIRLOOM_SEO_VERSION );
 			update_option( 'heirloom_seo_needs_flush', '1' );
-			FileCache::purge();
+			FileCache::markStale( 'index' );
+			LlmsTxt::forgetCachedBody();
 			$this->migrate();
 			LlmsTxt::markDirty();                    // refresh the physical /llms.txt after an update
 			IndexNow::sync( new Options() );         // (re)write the key file — installs upgrading from
@@ -226,7 +251,11 @@ final class Plugin {
 
 	public static function activate(): void {
 		if ( ( new Options() )->seedDefaults() ) {
-			Yoast::carryOverSettings(); // First activation: keep the feed as Yoast left it.
+			// First activation: the site keeps what Yoast printed (feed line,
+			// verification codes, titles, and since 0.7.34 archive noindex,
+			// share image, X username and structured-data identity). Nothing
+			// is stored yet, so no choice made in Heirloom can be overwritten.
+			Yoast::carryOverSettings();
 		}
 		FileCache::ensureDir();
 		update_option( 'heirloom_seo_needs_flush', '1' );

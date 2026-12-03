@@ -18,11 +18,13 @@ interface SourceInterface {
 	public function total(): int;
 
 	/**
-	 * Post IDs carrying this source's data, paginated in a stable order.
+	 * Post IDs carrying this source's data, above $after_id, ascending: keyset
+	 * paging, so a batch costs the same at post 190,000 as at post 1 (an
+	 * OFFSET re-read every row before it), and a stopped run can resume.
 	 *
 	 * @return int[]
 	 */
-	public function postIds( int $offset, int $limit ): array;
+	public function postIdsAfter( int $after_id, int $limit ): array;
 
 	/**
 	 * Map one post's source data to Heirloom meta. Only set keys are returned;

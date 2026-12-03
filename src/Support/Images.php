@@ -19,6 +19,12 @@ defined( 'ABSPATH' ) || exit;
  * 1600x900 size for twitter:image). Raw-URL sources (overrides, content images,
  * URL defaults) cannot be resized and are returned as-is.
  *
+ * A content image is traced to its attachment where it can be (0.7.38), so it
+ * gets the share sizes, dimensions and alt text a featured image gets. One that
+ * can't be traced but is a file in uploads still gets its size, read from disk:
+ * without og:image:width and :height, Facebook shows the first share of a new
+ * image with no picture while it processes the image in the background.
+ *
  * A source stored as an uploads URL is mapped back to its attachment with
  * attachment_url_to_postid(), an unindexed meta_value scan that costs hundreds of
  * milliseconds on a large postmeta table. The answer is remembered across
@@ -38,7 +44,7 @@ final class Images {
 	private const ERROR_TTL  = 5 * MINUTE_IN_SECONDS;
 	private const MEMO_LIMIT = 64;
 
-	/** @var array{key:string,source:array{id:int}|array{url:string}|null}|null */
+	/** @var array{key:string,source:array{id:int}|array{url:string,width?:int,height?:int,alt?:string}|null}|null */
 	private static ?array $sourceMemo = null;
 
 	/** @var array<string,int> Cache key => attachment ID (0 = not an attachment), this request. */
@@ -59,9 +65,9 @@ final class Images {
 
 		return [
 			'url'    => $source['url'],
-			'width'  => 0,
-			'height' => 0,
-			'alt'    => '',
+			'width'  => $source['width'] ?? 0,
+			'height' => $source['height'] ?? 0,
+			'alt'    => $source['alt'] ?? '',
 		];
 	}
 
@@ -151,7 +157,7 @@ final class Images {
 	 * The underlying image source, memoized for the request. The key covers every
 	 * input read from the arguments: the post and the default-image setting.
 	 *
-	 * @return array{id:int}|array{url:string}|null
+	 * @return array{id:int}|array{url:string,width?:int,height?:int,alt?:string}|null
 	 */
 	private static function source( Context $context, Options $options ): ?array {
 		$post          = $context->post();
@@ -168,34 +174,37 @@ final class Images {
 	}
 
 	/**
-	 * @return array{id:int}|array{url:string}|null
+	 * @return array{id:int}|array{url:string,width?:int,height?:int,alt?:string}|null
 	 */
 	private static function resolveSource( ?WP_Post $post, mixed $default_image ): ?array {
 		if ( $post ) {
 			$override = get_post_meta( $post->ID, '_heirloom_seo_og_image', true );
-			if ( is_numeric( $override ) && (int) $override > 0 ) {
-				return [ 'id' => (int) $override ];
-			}
-			if ( is_string( $override ) && '' !== $override ) {
+			if ( is_numeric( $override ) ) {
+				// An ID, used only if it still names an image; "0" is no override, not a URL.
+				if ( self::isImage( (int) $override ) ) {
+					return [ 'id' => (int) $override ];
+				}
+			} elseif ( is_string( $override ) && '' !== $override ) {
 				$by_url = self::urlToId( $override );
 				return $by_url ? [ 'id' => $by_url ] : [ 'url' => esc_url_raw( $override ) ];
 			}
 
-			$thumb_id = get_post_thumbnail_id( $post );
-			if ( $thumb_id ) {
-				return [ 'id' => (int) $thumb_id ];
+			$thumb_id = (int) get_post_thumbnail_id( $post );
+			if ( self::isImage( $thumb_id ) ) {
+				return [ 'id' => $thumb_id ];
 			}
 
-			$content_image = self::firstContentImage( (string) $post->post_content );
+			$content_image = self::contentSource( (string) $post->post_content );
 			if ( null !== $content_image ) {
-				return [ 'url' => $content_image ];
+				return $content_image;
 			}
 		}
 
-		if ( is_numeric( $default_image ) && (int) $default_image > 0 ) {
-			return [ 'id' => (int) $default_image ];
-		}
-		if ( is_string( $default_image ) && '' !== $default_image ) {
+		if ( is_numeric( $default_image ) ) {
+			if ( self::isImage( (int) $default_image ) ) {
+				return [ 'id' => (int) $default_image ];
+			}
+		} elseif ( is_string( $default_image ) && '' !== $default_image ) {
 			$by_url = self::urlToId( $default_image );
 			return $by_url ? [ 'id' => $by_url ] : [ 'url' => esc_url_raw( $default_image ) ];
 		}
@@ -206,6 +215,21 @@ final class Images {
 		}
 
 		return null;
+	}
+
+	/**
+	 * Whether a stored image ID still gives an image to share (0.7.40): the same
+	 * call fromAttachment() makes for the full size, so an ID that passes always
+	 * prints. A featured image, override or default whose attachment was deleted,
+	 * or an ID that names some other post, would print no og:image at all and
+	 * stop the fallbacks after it; it is passed over instead.
+	 */
+	private static function isImage( int $id ): bool {
+		if ( $id <= 0 ) {
+			return false;
+		}
+		$src = wp_get_attachment_image_src( $id, 'full' );
+		return is_array( $src ) && ! empty( $src[0] );
 	}
 
 	/**
@@ -343,8 +367,19 @@ final class Images {
 	private static function fromAttachment( int $id, string $size ): ?array {
 		$src = wp_get_attachment_image_src( $id, $size );
 		if ( ! $src || empty( $src[0] ) ) {
-			// Requested size not generated for this attachment — fall back to full.
+			// Nothing at that size (a filter said no): fall back to full.
 			$src = wp_get_attachment_image_src( $id, 'full' );
+		} elseif ( 'full' !== $size && empty( $src[3] ) ) {
+			// No file at that size (uploaded before the size existed, or not made for
+			// it): core hands back the full file with its width and height shrunk to
+			// fit the size's box (image_constrain_size_for_editor()), so a 1000x667
+			// file is announced as 945x630 (0.7.39). Take the full file's own numbers
+			// when that is the file served; a filter serving a resized copy (another
+			// URL, as a CDN does) is left as it answered.
+			$full = wp_get_attachment_image_src( $id, 'full' );
+			if ( is_array( $full ) && ( $full[0] ?? '' ) === $src[0] ) {
+				$src = $full;
+			}
 		}
 		if ( ! $src || empty( $src[0] ) ) {
 			return null;
@@ -360,13 +395,185 @@ final class Images {
 		];
 	}
 
-	private static function firstContentImage( string $content ): ?string {
-		if ( ! str_contains( $content, '<img' ) ) {
+	/**
+	 * The share source for the first image in the content (0.7.38), in order:
+	 *   1. the attachment ID the editor wrote into the markup, when that
+	 *      attachment really has this file (no database scan);
+	 *   2. the attachment a local uploads URL is filed under, or whose generated
+	 *      size it is, through urlToId()'s remembered lookups. On a cold cache a
+	 *      generated size costs up to three lookups: as written, then the image
+	 *      it was made from, then that image's "-scaled" copy;
+	 *   3. the URL as written, with the tag's alt text and, for a file in
+	 *      uploads, its size read from disk. External URLs stay as they were.
+	 *
+	 * @return array{id:int}|array{url:string,width?:int,height?:int,alt?:string}|null
+	 */
+	private static function contentSource( string $content ): ?array {
+		$img = self::firstImage( $content );
+		if ( null === $img ) {
 			return null;
 		}
-		if ( preg_match( '/<img[^>]+src=(["\'])(.*?)\1/i', $content, $matches ) ) {
-			return esc_url_raw( $matches[2] );
+		$src = esc_url_raw( $img['src'] );
+		if ( '' === $src ) {
+			return null;
+		}
+
+		$id = self::markupId( $content, $img );
+		if ( $id > 0 && self::hasFile( $id, $src ) ) {
+			return [ 'id' => $id ];
+		}
+
+		foreach ( self::attachmentUrls( $src ) as $i => $url ) {
+			$id = self::urlToId( $url );
+			if ( $id > 0 && ( 0 === $i || self::hasFile( $id, $src ) ) ) {
+				return [ 'id' => $id ];
+			}
+		}
+
+		return [
+			'url' => $src,
+			'alt' => $img['alt'],
+		] + self::sizeOnDisk( $src );
+	}
+
+	/**
+	 * The first <img> in the content that has a src: its src, alt and class
+	 * (entities decoded), and where the tag starts. "data-src" and "srcset" are
+	 * not "src".
+	 *
+	 * @return array{src:string,alt:string,class:string,at:int}|null
+	 */
+	private static function firstImage( string $content ): ?array {
+		if ( false === stripos( $content, '<img' ) ) {
+			return null;
+		}
+		$from = 0;
+		while ( preg_match( '/<img\b[^>]*>/i', $content, $match, PREG_OFFSET_CAPTURE, $from ) ) {
+			[ $tag, $at ] = $match[0];
+			$attr         = static fn( string $name ): string => preg_match( '/(?<![\w-])' . $name . '\s*=\s*(["\'])(.*?)\1/is', $tag, $value )
+				? html_entity_decode( $value[2], ENT_QUOTES | ENT_HTML5, 'UTF-8' )
+				: '';
+			$src          = trim( $attr( 'src' ) );
+			if ( '' !== $src ) {
+				return [
+					'src'   => $src,
+					'alt'   => trim( $attr( 'alt' ) ),
+					'class' => $attr( 'class' ),
+					'at'    => (int) $at,
+				];
+			}
+			$from = (int) $at + strlen( $tag );
 		}
 		return null;
+	}
+
+	/**
+	 * The attachment ID the editor recorded for the image: core's "wp-image-N"
+	 * class (image, cover, gallery, media & text and classic-editor images), or
+	 * else the mediaId of the GenerateBlocks image block the tag belongs to,
+	 * which is the last block opened before it. 0 when there is neither.
+	 *
+	 * @param array{class:string,at:int} $img
+	 */
+	private static function markupId( string $content, array $img ): int {
+		if ( preg_match( '/(?:^|\s)wp-image-(\d+)(?=\s|$)/', $img['class'], $match ) ) {
+			return (int) $match[1];
+		}
+		$before = substr( $content, 0, $img['at'] );
+		$opened = strrpos( $before, '<!-- wp:' );
+		if ( false === $opened ) {
+			return 0;
+		}
+		$comment = substr( $before, $opened );
+		$end     = strpos( $comment, '-->' );
+		$comment = false === $end ? $comment : substr( $comment, 0, $end );
+		return preg_match( '#^<!-- wp:generateblocks/(?:media|image)\s.*?"mediaId":"?(\d+)#s', $comment, $match ) ? (int) $match[1] : 0;
+	}
+
+	/**
+	 * Whether the attachment is an image with a file of this URL's name: its
+	 * own file, its pre-"-scaled" original or one of its generated sizes. Guards
+	 * against an ID the markup kept after the src changed, or one copied from
+	 * another site, and against a guessed original that isn't this image's.
+	 */
+	private static function hasFile( int $id, string $url ): bool {
+		$name = self::fileName( (string) wp_parse_url( $url, PHP_URL_PATH ) );
+		if ( '' === $name || ! wp_attachment_is_image( $id ) ) {
+			return false;
+		}
+		$files = [ get_post_meta( $id, '_wp_attached_file', true ) ];
+		$meta  = wp_get_attachment_metadata( $id );
+		if ( is_array( $meta ) ) {
+			$files[] = $meta['file'] ?? '';
+			$files[] = $meta['original_image'] ?? '';
+			foreach ( is_array( $meta['sizes'] ?? null ) ? $meta['sizes'] : [] as $size ) {
+				$files[] = is_array( $size ) ? ( $size['file'] ?? '' ) : '';
+			}
+		}
+		foreach ( $files as $file ) {
+			if ( is_string( $file ) && '' !== $file && self::fileName( $file ) === $name ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** The last path segment, decoded: "2026/09/photo-1024x683.jpg" gives "photo-1024x683.jpg". */
+	private static function fileName( string $path ): string {
+		$path = rawurldecode( $path );
+		$cut  = strrpos( $path, '/' );
+		return false === $cut ? $path : substr( $path, $cut + 1 );
+	}
+
+	/**
+	 * The URLs a local uploads image may be filed under: as written (without a
+	 * query string, which core's lookup never matches), then for a generated
+	 * size ("photo-1024x683.jpg") the image it was made from ("photo.jpg", or
+	 * "photo-scaled.jpg" for a big upload). None for an external URL.
+	 *
+	 * @return string[]
+	 */
+	private static function attachmentUrls( string $src ): array {
+		$uploads = wp_get_upload_dir();
+		if ( empty( $uploads['baseurl'] ) || ! str_contains( $src, (string) $uploads['baseurl'] ) ) {
+			return [];
+		}
+		$bare = substr( $src, 0, strcspn( $src, '?#' ) );
+		$urls = [ $bare ];
+		if ( preg_match( '/^(.+)-\d+x\d+(\.[a-z0-9]+)$/i', $bare, $match ) ) {
+			$urls[] = $match[1] . $match[2];
+			$urls[] = $match[1] . '-scaled' . $match[2];
+		}
+		return $urls;
+	}
+
+	/**
+	 * Width and height of an image in the uploads folder, read from the file's
+	 * header. Nothing for an external URL, a path that climbs out of uploads, or
+	 * a file that isn't on this server (an offload plugin may have moved it).
+	 *
+	 * @return array{width?:int,height?:int}
+	 */
+	private static function sizeOnDisk( string $src ): array {
+		$uploads = wp_get_upload_dir();
+		$base    = preg_replace( '#^https?:#i', '', (string) ( $uploads['baseurl'] ?? '' ) ) . '/';
+		$dir     = (string) ( $uploads['basedir'] ?? '' );
+		$url     = (string) preg_replace( '#^https?:#i', '', substr( $src, 0, strcspn( $src, '?#' ) ) );
+		if ( '/' === $base || '' === $dir || ! str_starts_with( $url, $base ) ) {
+			return [];
+		}
+		$relative = rawurldecode( substr( $url, strlen( $base ) ) );
+		if ( '' === $relative || str_contains( $relative, "\0" ) || in_array( '..', preg_split( '#[/\\\\]#', $relative ), true ) ) {
+			return [];
+		}
+		$file = $dir . '/' . $relative;
+		$size = is_file( $file ) ? wp_getimagesize( $file ) : false;
+		if ( ! is_array( $size ) || (int) ( $size[0] ?? 0 ) < 1 || (int) ( $size[1] ?? 0 ) < 1 ) {
+			return [];
+		}
+		return [
+			'width'  => (int) $size[0],
+			'height' => (int) $size[1],
+		];
 	}
 }

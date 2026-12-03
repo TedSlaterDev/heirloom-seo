@@ -9,7 +9,9 @@ use Mockery;
 use OrchardGrove\HeirloomSeo\Plugin;
 use OrchardGrove\HeirloomSeo\Settings\Options;
 use OrchardGrove\HeirloomSeo\Settings\SettingsPage;
+use OrchardGrove\HeirloomSeo\Support\FileCache;
 use OrchardGrove\HeirloomSeo\Support\Images;
+use OrchardGrove\HeirloomSeo\Support\PostMeta;
 use PHPUnit\Framework\Attributes\DataProvider;
 use ReflectionProperty;
 
@@ -47,6 +49,27 @@ final class PluginBootTest extends TestCase {
 		Actions\expectAdded( 'updated_post_meta' )->once()->with( [ Images::class, 'onAttachedFileArrived' ], 10, 4 );
 
 		Plugin::instance()->boot();
+	}
+
+	/**
+	 * The post meta keys and their sanitizers were registered by the post box,
+	 * built only in wp-admin, so a title written by `wp heirloom-seo import`,
+	 * cron or REST skipped the emoji encoding a utf8mb3 table needs and was
+	 * dropped by MySQL (0.7.33).
+	 */
+	#[DataProvider( 'requests' )]
+	public function testBootRegistersThePostMetaOnEveryRequest( bool $admin ): void {
+		Functions\when( 'get_option' )->alias( static fn( $name, $fallback = false ) => 'heirloom_seo_version' === $name ? HEIRLOOM_SEO_VERSION : $fallback );
+		Functions\when( 'is_admin' )->justReturn( $admin );
+		Functions\when( 'wp_doing_cron' )->justReturn( false );
+		Functions\when( 'load_plugin_textdomain' )->justReturn( true );
+		Functions\when( 'plugin_basename' )->justReturn( HEIRLOOM_SEO_BASENAME );
+		Functions\when( 'add_shortcode' )->justReturn( true );
+		Functions\when( 'current_user_can' )->justReturn( false );
+
+		Plugin::instance()->boot();
+
+		self::assertNotFalse( has_action( 'init', [ PostMeta::class, 'register' ] ) );
 	}
 
 	/**
@@ -166,6 +189,59 @@ final class PluginBootTest extends TestCase {
 		$plugin->maybeFlushRewrites();
 		$plugin->maybeFlushRewrites();
 		self::assertSame( 1, $flushed, 'once' );
+		@rmdir( $uploads ); // phpcs:ignore WordPress.PHP.NoSilencedErrors
+	}
+
+	/**
+	 * 0.7.32: an update rebuilds the index (where a change to which sitemaps
+	 * exist shows) and the llms.txt body, and leaves sitemap pages alone: a page
+	 * written by older code ends without the current FORMAT_MARK and is
+	 * rebuilt on its own.
+	 */
+	public function testAnUpgradeKeepsSitemapPagesAndRebuildsOnlyTheIndex(): void {
+		$store = [ 'heirloom_seo_version' => '0.0.1' ];
+		Functions\when( 'get_option' )->alias( static function ( $name, $fallback = false ) use ( &$store ) {
+			return $store[ $name ] ?? $fallback;
+		} );
+		Functions\when( 'update_option' )->alias( static function ( $name, $value ) use ( &$store ) {
+			$store[ $name ] = $value;
+			return true;
+		} );
+		Functions\when( 'delete_option' )->alias( static function ( $name ) use ( &$store ) {
+			unset( $store[ $name ] );
+			return true;
+		} );
+		$uploads = sys_get_temp_dir() . '/heirloom-boot-' . bin2hex( random_bytes( 4 ) );
+		Functions\when( 'wp_upload_dir' )->justReturn( [ 'basedir' => $uploads ] );
+		Functions\when( 'trailingslashit' )->alias( static fn( $p ) => rtrim( (string) $p, '/' ) . '/' );
+		Functions\when( 'wp_mkdir_p' )->alias( static fn( $dir ) => is_dir( $dir ) || mkdir( $dir, 0777, true ) );
+		Functions\when( 'wp_generate_password' )->justReturn( 'abc123' );
+		Functions\when( 'wp_next_scheduled' )->justReturn( true );
+		Functions\when( 'is_admin' )->justReturn( true );
+		Functions\when( 'wp_doing_cron' )->justReturn( false );
+		Functions\when( 'load_plugin_textdomain' )->justReturn( true );
+		Functions\when( 'plugin_basename' )->justReturn( HEIRLOOM_SEO_BASENAME );
+		Functions\when( 'add_shortcode' )->justReturn( true );
+		Functions\when( 'current_user_can' )->justReturn( false );
+		foreach ( [ 'index', 'news', 'sub_pt_post_1', 'sub_tax_category_1', 'llms' ] as $key ) {
+			FileCache::put( $key, "<{$key}/>" );
+		}
+
+		Plugin::instance()->boot();
+
+		$fresh = static function ( string $key ): ?bool {
+			[ $contents, $fresh ] = FileCache::lookup( $key, 0 );
+			return null === $contents ? null : $fresh;
+		};
+		self::assertFalse( $fresh( 'index' ), 'the index is rebuilt' );
+		self::assertNull( $fresh( 'llms' ), 'the llms.txt body is dropped' );
+		foreach ( [ 'news', 'sub_pt_post_1', 'sub_tax_category_1' ] as $key ) {
+			self::assertTrue( $fresh( $key ), "{$key} is left alone" );
+		}
+		foreach ( (array) glob( $uploads . '/heirloom-seo-cache/*' ) as $file ) {
+			@unlink( (string) $file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors
+		}
+		@rmdir( $uploads . '/heirloom-seo-cache' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors
 		@rmdir( $uploads ); // phpcs:ignore WordPress.PHP.NoSilencedErrors
 	}
 

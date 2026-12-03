@@ -12,6 +12,7 @@ use OrchardGrove\HeirloomSeo\Modules\Sitemaps\Sitemaps;
 use OrchardGrove\HeirloomSeo\Settings\Options;
 use OrchardGrove\HeirloomSeo\Settings\SettingsPage;
 use OrchardGrove\HeirloomSeo\Support\FileCache;
+use OrchardGrove\HeirloomSeo\Support\PrimaryCategory;
 use OrchardGrove\HeirloomSeo\Tests\Support\FakeWpdb;
 use WP_Post;
 use WP_Query;
@@ -365,6 +366,26 @@ final class SitemapsTest extends TestCase {
 		$this->store['blog_public'] = '1';
 		self::assertSame( '<cached/>' . Sitemaps::FORMAT_MARK, $this->sitemaps()->respond( 'sub', 'pt_post', 1 )['body'], 'served again as soon as it is unticked' );
 		self::assertSame( 200, $this->sitemaps()->respond( 'sub', 'pt_post', 2 )['status'] );
+	}
+
+	/**
+	 * 0.7.33: with "Enable /news-sitemap.xml" unticked the index left the News
+	 * sitemap out, but the URL still built and served it (a crawler that
+	 * remembered it, or Search Console's submitted copy, kept reading it).
+	 */
+	public function test_the_news_sitemap_answers_404_while_it_is_turned_off(): void {
+		$this->seed( 2 );
+		$this->store[ Options::OPTION ]['schema'] = [ 'news_category' => 'news' ];
+		FileCache::put( 'news', '<news/>' . Sitemaps::FORMAT_MARK );
+		$this->store[ Options::OPTION ]['sitemaps'] = [ 'news_enabled' => false ];
+
+		self::assertSame( [ 'status' => 404, 'body' => '', 'max_age' => 60 ], $this->sitemaps()->respond( 'news', '', 0 ) );
+		self::assertSame( [], WP_Query::$built, 'nothing built' );
+		self::assertSame( [ null, false ], FileCache::lookup( 'news', 0 ), 'the old copy is gone' );
+		self::assertSame( 200, $this->sitemaps()->respond( 'sub', 'pt_post', 1 )['status'], 'the other sitemaps are served' );
+
+		$this->store[ Options::OPTION ]['sitemaps'] = [ 'news_enabled' => true ];
+		self::assertSame( 200, $this->sitemaps()->respond( 'news', '', 0 )['status'], 'served again once ticked' );
 	}
 
 	public function test_an_unknown_sitemap_stays_unknown_while_discouraged(): void {
@@ -1037,6 +1058,7 @@ final class SitemapsTest extends TestCase {
 			[ 'sitemaps' => [ 'news_exclude_tags' => [ 'sponsored' ] ] ],
 			[ 'sitemaps' => [ 'news_exclude_categories' => [ 'opinion' ] ] ],
 			[ 'sitemaps' => [ 'news_exclude_authors' => [ 'guest-writer' ] ] ],
+			[ 'sitemaps' => [ 'news_enabled' => false ] ], // 0.7.33: rebuilt every page.
 		];
 		foreach ( $news_changes as $change ) {
 			$fresh();
@@ -1844,6 +1866,127 @@ final class SitemapsTest extends TestCase {
 			[ 'status' => 301, 'body' => '', 'max_age' => 60, 'location' => 'https://example.com/sitemap.xml' ],
 			$this->sitemaps()->redirect( 'category', 1 )
 		);
+	}
+
+	// --- 0.7.32: updates keep pages; noindexed archives aren't listed ------
+
+	/**
+	 * An update no longer marks every sitemap stale: a page written by older
+	 * code is told apart by FORMAT_MARK alone. This pins a rendered page to the
+	 * mark. If it fails, pages are filled differently now: change
+	 * Sitemaps::FORMAT_MARK, then update both pins here.
+	 */
+	public function test_a_rendered_page_is_pinned_to_the_format_mark(): void {
+		$this->seed( 3 );
+		$this->thumbs = [ 102 => 900 ];
+
+		$body = (string) $this->sitemaps()->respond( 'sub', 'pt_post', 1 )['body'];
+
+		self::assertSame(
+			[ "<!-- heirloom-seo sitemap format 2 -->\n", '9c61b31f218ca05f15bf537621b2f1d3b15b89c4' ],
+			[ Sitemaps::FORMAT_MARK, sha1( $body ) ],
+			"Sitemap pages are filled differently: change Sitemaps::FORMAT_MARK, then both pins in this test.\n{$body}"
+		);
+	}
+
+	public function test_noindexed_tag_and_author_archives_are_left_out(): void {
+		$this->seed( 3 );
+		Functions\when( 'get_taxonomies' )->justReturn( [ 'category' => 'category', 'post_tag' => 'post_tag' ] );
+		$this->store[ Options::OPTION ]['sitemaps']['authors'] = true;
+
+		$index = (string) $this->sitemaps()->respond( 'index', '', 0 )['body'];
+		self::assertStringContainsString( '/sitemap-tax_post_tag-1.xml', $index );
+		self::assertStringContainsString( '/sitemap-author-1.xml', $index );
+
+		$this->store[ Options::OPTION ]['robots'] = [ 'noindex_tag' => true, 'noindex_author' => true ];
+		FileCache::forget( 'index' );
+		$index = (string) $this->sitemaps()->respond( 'index', '', 0 )['body'];
+		self::assertStringContainsString( '/sitemap-tax_category-1.xml', $index, 'categories are still listed' );
+		self::assertStringNotContainsString( 'tax_post_tag', $index );
+		self::assertStringNotContainsString( 'sitemap-author', $index );
+		self::assertSame( 404, $this->sitemaps()->respond( 'sub', 'tax_post_tag', 1 )['status'] );
+		self::assertSame( 404, $this->sitemaps()->respond( 'sub', 'author', 1 )['status'] );
+		self::assertSame( 'https://example.com/sitemap.xml', $this->sitemaps()->redirect( 'post_tag', 1 )['location'], "Yoast's tag sitemap URL goes to the index" );
+	}
+
+	/**
+	 * 0.7.37: GenerateBlocks Pro registers its pattern collections as public
+	 * but not publicly queryable, so their term URLs redirect home. Not listed,
+	 * and a page cached before the update answers 404 at once.
+	 */
+	public function test_a_taxonomy_with_no_archive_pages_is_left_out(): void {
+		$this->seed( 3 );
+		Functions\when( 'get_taxonomies' )->justReturn( [ 'category' => 'category', 'gblocks_pattern_collections' => 'gblocks_pattern_collections' ] );
+		Functions\when( 'is_taxonomy_viewable' )->alias( static fn( $taxonomy ) => 'gblocks_pattern_collections' !== $taxonomy );
+		FileCache::put( 'sub_tax_gblocks_pattern_collections_1', '<old/>' . Sitemaps::FORMAT_MARK );
+
+		$index = (string) $this->sitemaps()->respond( 'index', '', 0 )['body'];
+		self::assertStringContainsString( '/sitemap-tax_category-1.xml', $index );
+		self::assertStringNotContainsString( 'gblocks', $index );
+
+		self::assertSame( [ 'status' => 404, 'body' => '', 'max_age' => 0 ], $this->sitemaps()->respond( 'sub', 'tax_gblocks_pattern_collections', 1 ), 'not the fresh copy cached before' );
+		self::assertSame( [ null, false ], FileCache::lookup( 'sub_tax_gblocks_pattern_collections_1', 0 ), 'and that copy is gone' );
+		self::assertSame( 200, $this->sitemaps()->respond( 'sub', 'tax_category', 1 )['status'] );
+		self::assertSame( 'https://example.com/sitemap.xml', $this->sitemaps()->redirect( 'gblocks_pattern_collections', 1 )['location'], "Yoast's sitemap URL for it goes to the index" );
+	}
+
+	/** 0.7.37: the same for a post type or taxonomy left out by the settings, and for tags while they're noindexed. */
+	public function test_a_cached_page_of_a_type_no_longer_listed_answers_404(): void {
+		$this->seed( 3 );
+		Functions\when( 'get_post_types' )->justReturn( [ 'post' => 'post', 'page' => 'page' ] );
+		Functions\when( 'get_taxonomies' )->justReturn( [ 'category' => 'category', 'post_tag' => 'post_tag' ] );
+		$this->store[ Options::OPTION ]['sitemaps'] = [ 'post_types' => [ 'post' ], 'taxonomies' => [ 'post_tag' ] ];
+		$this->store[ Options::OPTION ]['robots']   = [ 'noindex_tag' => true ];
+		foreach ( [ 'sub_pt_page_1', 'sub_tax_category_1', 'sub_tax_post_tag_1', 'sub_pt_post_1' ] as $key ) {
+			FileCache::put( $key, "<{$key}/>" . Sitemaps::FORMAT_MARK );
+		}
+
+		foreach ( [ 'pt_page', 'tax_category', 'tax_post_tag' ] as $type ) {
+			self::assertSame( 404, $this->sitemaps()->respond( 'sub', $type, 1 )['status'], $type );
+			self::assertSame( [ null, false ], FileCache::lookup( "sub_{$type}_1", 0 ), $type );
+		}
+		self::assertSame( '<sub_pt_post_1/>' . Sitemaps::FORMAT_MARK, $this->sitemaps()->respond( 'sub', 'pt_post', 1 )['body'], 'a listed type: its cached copy, as before' );
+	}
+
+	public function test_ticking_noindex_for_tags_or_authors_refreshes_the_index_and_only_those_pages(): void {
+		$defaults = ( new Options() )->defaults();
+		$cases    = [
+			'noindex_tag'    => 'sub_tax_post_tag_1',
+			'noindex_author' => 'sub_author_1',
+		];
+		foreach ( $cases as $setting => $affected ) {
+			foreach ( [ 'sub_pt_post_1', 'sub_tax_post_tag_1', 'sub_tax_category_1', 'sub_author_1', 'index' ] as $key ) {
+				FileCache::put( $key, "<{$key}/>" );
+			}
+
+			SettingsPage::onSettingsWritten( $defaults, array_replace_recursive( $defaults, [ 'robots' => [ $setting => true ] ] ) );
+
+			self::assertTrue( $this->isStale( 'index' ), $setting );
+			self::assertTrue( $this->isStale( $affected ), $setting );
+			foreach ( array_diff( [ 'sub_pt_post_1', 'sub_tax_post_tag_1', 'sub_tax_category_1', 'sub_author_1' ], [ $affected ] ) as $key ) {
+				self::assertTrue( $this->isFresh( $key ), "{$setting}: {$key} untouched" );
+			}
+		}
+	}
+
+	/** 0.7.32: a post's primary category is in its URL only with %category% in the permalinks. */
+	public function test_a_primary_category_change_stales_its_page_only_under_category_permalinks(): void {
+		$this->seed( 5 );
+
+		$this->cachePages( 3 );
+		$sm = $this->sitemaps();
+		$sm->onPostMetaChanged( 1, 103, PrimaryCategory::META );
+		$sm->flushInvalidations();
+		self::assertTrue( $this->isFresh( 'sub_pt_post_2' ), '/%year%/%monthnum%/%postname%/: the URL is the same' );
+
+		$this->store['permalink_structure'] = '/%category%/%postname%/';
+		$this->cachePages( 3 );
+		$sm = $this->sitemaps();
+		$sm->onPostMetaChanged( 1, 103, PrimaryCategory::META );
+		$sm->flushInvalidations();
+		self::assertTrue( $this->isFresh( 'sub_pt_post_1' ) );
+		self::assertTrue( $this->isStale( 'sub_pt_post_2' ), "post 103's URL changed" );
+		self::assertTrue( $this->isFresh( 'sub_pt_post_3' ) );
 	}
 
 	// --- Helpers ----------------------------------------------------------

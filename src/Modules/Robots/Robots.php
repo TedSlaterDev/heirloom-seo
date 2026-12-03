@@ -8,6 +8,7 @@ use OrchardGrove\HeirloomSeo\ModuleInterface;
 use OrchardGrove\HeirloomSeo\Modules\Authors\Authors;
 use OrchardGrove\HeirloomSeo\PageType;
 use OrchardGrove\HeirloomSeo\Settings\Options;
+use OrchardGrove\HeirloomSeo\Support\TermMeta;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -100,6 +101,9 @@ final class Robots implements ModuleInterface {
 			$term = $context->term();
 			if ( $term && 'post_tag' === $term->taxonomy && $this->options->bool( 'robots.noindex_tag' ) ) {
 				return true;
+			}
+			if ( $term && TermMeta::isNoindex( $term ) ) {
+				return true; // The term's own "Hide this archive from search engines" box (0.7.34).
 			}
 		}
 		if ( $context->isPaged() && $this->options->bool( 'robots.noindex_paginated' ) ) {

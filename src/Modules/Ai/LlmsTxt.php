@@ -6,6 +6,7 @@ namespace OrchardGrove\HeirloomSeo\Modules\Ai;
 use OrchardGrove\HeirloomSeo\ModuleInterface;
 use OrchardGrove\HeirloomSeo\Settings\Options;
 use OrchardGrove\HeirloomSeo\Support\FileCache;
+use OrchardGrove\HeirloomSeo\Support\Routes;
 use OrchardGrove\HeirloomSeo\Support\Visibility;
 use WP_Post;
 
@@ -31,6 +32,7 @@ final class LlmsTxt implements ModuleInterface {
 	public function register(): void {
 		add_action( 'init', [ $this, 'addRewrite' ] );
 		add_filter( 'query_vars', [ $this, 'queryVars' ] );
+		add_filter( 'request', [ self::class, 'routeVars' ] );
 		add_filter( 'posts_pre_query', [ self::class, 'skipMainQuery' ], 10, 2 );
 		add_action( 'template_redirect', [ $this, 'maybeServe' ], 0 ); // Before redirect_canonical's trailing-slash redirect.
 		foreach ( self::PURGE_HOOKS as $hook ) {
@@ -78,6 +80,17 @@ final class LlmsTxt implements ModuleInterface {
 	public function queryVars( array $vars ): array {
 		$vars[] = self::QV;
 		return $vars;
+	}
+
+	/**
+	 * Hooked to `request`: /llms.txt only through its rewrite rule, never as
+	 * ?heirloom_llms= on another page (see Routes).
+	 *
+	 * @param array<string,mixed> $query_vars
+	 * @return array<string,mixed>
+	 */
+	public static function routeVars( array $query_vars ): array {
+		return Routes::fromRewriteOnly( $query_vars, [ self::QV ] );
 	}
 
 	public function maybeServe(): void {

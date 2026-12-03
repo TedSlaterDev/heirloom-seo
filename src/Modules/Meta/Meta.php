@@ -9,6 +9,8 @@ use OrchardGrove\HeirloomSeo\Modules\Media\Media;
 use OrchardGrove\HeirloomSeo\PageType;
 use OrchardGrove\HeirloomSeo\Settings\Options;
 use OrchardGrove\HeirloomSeo\Support\Images;
+use OrchardGrove\HeirloomSeo\Support\PrimaryCategory;
+use OrchardGrove\HeirloomSeo\Support\TermMeta;
 use OrchardGrove\HeirloomSeo\Support\Url;
 use WP_Post;
 use WP_Post_Type;
@@ -108,7 +110,9 @@ final class Meta implements ModuleInterface {
 
 	public function filterTitle( string $title ): string {
 		$computed = $this->title( Context::instance() );
-		return '' !== $computed ? $computed : $title;
+		// Escaped as core escapes its own document title: core prints a
+		// pre_get_document_title value as it is.
+		return '' !== $computed ? esc_html( $computed ) : $title;
 	}
 
 	public function renderHead(): void {
@@ -196,13 +200,28 @@ final class Meta implements ModuleInterface {
 			'%pagination%'    => $this->pagination( $context, $sep ),
 			'%excerpt%'       => $post ? wp_strip_all_tags( get_the_excerpt( $post ) ) : '',
 		];
+		if ( str_contains( $template, '%%' ) ) {
+			// Yoast's date variables, left in a post's own title or description by
+			// the Yoast import. They print what Yoast printed for them.
+			$replacements += [
+				'%%currentyear%%'  => date_i18n( 'Y' ),
+				'%%currentmonth%%' => date_i18n( 'F' ),
+				'%%currentday%%'   => date_i18n( 'j' ),
+				'%%currentdate%%'  => date_i18n( (string) get_option( 'date_format' ) ),
+			];
+		}
 
 		$out = strtr( $template, $replacements );
+		// Any other Yoast variable left in an imported title or description is
+		// removed, as Yoast removed the ones it could not fill.
+		$out = (string) preg_replace( '/%%[^%\s]+%%/', '', $out );
 		$out = trim( (string) preg_replace( '/\s+/', ' ', $out ) );
 
-		// Trim stray separators left behind by empty variables.
 		$sep_q = preg_quote( trim( $sep ), '/' );
 		if ( '' !== $sep_q ) {
+			// A separator twice with nothing between: an empty variable sat there.
+			$out = (string) preg_replace( "/{$sep_q}(?:\s*{$sep_q})+/u", trim( $sep ), $out );
+			// Trim stray separators left behind by empty variables.
 			$out = (string) preg_replace( "/^(?:{$sep_q}\s*)+|(?:\s*{$sep_q})+$/u", '', $out );
 		}
 
@@ -243,13 +262,27 @@ final class Meta implements ModuleInterface {
 	private function computeDescription( Context $context ): string {
 		$raw = '';
 
+		// The front page's own description (Titles tab, 0.7.34): the front page
+		// when it lists the latest posts, or a static front page with no
+		// description of its own.
+		$front = ( $context->isStaticFront() || PageType::Front === $context->type() ) ? $this->options->str( 'titles.front_desc' ) : '';
+
 		if ( $post = $context->post() ) {
 			$override = get_post_meta( $post->ID, '_heirloom_seo_desc', true );
-			$raw      = ( is_string( $override ) && '' !== $override ) ? $override : get_the_excerpt( $post );
+			if ( is_string( $override ) && '' !== $override ) {
+				$raw = $this->fillVars( $override, $context );
+			} elseif ( '' !== $front ) {
+				$raw = $this->fillVars( $front, $context );
+			} else {
+				$raw = get_the_excerpt( $post );
+			}
 		} elseif ( $term = $context->term() ) {
-			$raw = term_description( $term );
+			$override = TermMeta::description( $term );
+			$raw      = '' !== $override ? $this->fillVars( $override, $context ) : term_description( $term );
 		} elseif ( PageType::Author === $context->type() && ( $user = $context->user() ) ) {
 			$raw = get_the_author_meta( 'description', $user->ID );
+		} elseif ( '' !== $front ) {
+			$raw = $this->fillVars( $front, $context );
 		} elseif ( $this->isSiteRoot( $context ) ) {
 			$raw = get_bloginfo( 'description' );
 		}
@@ -258,6 +291,14 @@ final class Meta implements ModuleInterface {
 		$raw = trim( (string) preg_replace( '/\s+/', ' ', $raw ) );
 
 		return $this->truncate( $raw, 160 );
+	}
+
+	/**
+	 * A description an editor wrote can hold variables too (a Yoast import
+	 * brings %excerpt%, %title% …): filled in as in titles.
+	 */
+	private function fillVars( string $text, Context $context ): string {
+		return preg_match( '/%[a-z_]+%/i', $text ) ? $this->replaceVars( $text, $context ) : $text;
 	}
 
 	/** @return string[] */
@@ -413,9 +454,9 @@ final class Meta implements ModuleInterface {
 		return wp_strip_all_tags( get_the_archive_title() );
 	}
 
+	/** %category% and article:section: the picked or carried-over primary category, else the first. */
 	private function primaryCategoryName( WP_Post $post ): string {
-		$terms = get_the_terms( $post, 'category' );
-		return ( is_array( $terms ) && isset( $terms[0] ) ) ? $terms[0]->name : '';
+		return PrimaryCategory::name( $post );
 	}
 
 	private function isSiteRoot( Context $context ): bool {
@@ -432,6 +473,8 @@ final class Meta implements ModuleInterface {
 		if ( false !== $pos ) {
 			$cut = mb_substr( $cut, 0, $pos );
 		}
+		// Never half an entity (an emoji stored as &#x1f600; on a utf8mb3 site).
+		$cut = (string) preg_replace( '/&#(x[0-9a-f]*|[0-9]*)$/i', '', $cut );
 		return rtrim( $cut, " ,.;:–-" ) . '…';
 	}
 

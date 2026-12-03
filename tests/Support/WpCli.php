@@ -25,6 +25,20 @@ namespace {
 				self::$messages[] = [ 'error', $message ];
 				throw new \RuntimeException( $message );
 			}
+
+			public static function line( string $message = '' ): void {
+				self::$messages[] = [ 'line', $message ];
+			}
+
+			/** Ends the command with an exit status, like the real one (which exits). */
+			public static function halt( int $code ): void {
+				self::$messages[] = [ 'halt', (string) $code ];
+				throw new \RuntimeException( 'halt ' . $code );
+			}
+
+			public static function colorize( string $text ): string {
+				return (string) preg_replace( '/%[a-zA-Z]/', '', $text );
+			}
 		}
 	}
 }

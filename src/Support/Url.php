@@ -52,7 +52,10 @@ final class Url {
 
 		switch ( $context->type() ) {
 			case PageType::Front:
-				return ( ! $context->isStaticFront() && $paged ) ? self::pagenum( $context ) : home_url( '/' );
+				if ( $context->isStaticFront() ) {
+					return self::postPage( home_url( '/' ), $context, true );
+				}
+				return $paged ? self::pagenum( $context ) : home_url( '/' );
 
 			case PageType::Home:
 				$page_id = (int) get_option( 'page_for_posts' );
@@ -65,7 +68,7 @@ final class Url {
 			case PageType::Singular:
 				$post = $context->post();
 				$link = $post ? get_permalink( $post ) : '';
-				return is_string( $link ) ? $link : '';
+				return is_string( $link ) && '' !== $link ? self::postPage( $link, $context, false ) : '';
 
 			case PageType::Term:
 				$term = $context->term();
@@ -95,6 +98,28 @@ final class Url {
 			default:
 				return '';
 		}
+	}
+
+	/**
+	 * Page 2 onward of a post split with <!--nextpage-->: that page's own URL,
+	 * built as core builds its page links (_wp_link_page()), so each page is
+	 * its own canonical, as in core's wp_get_canonical_url() and Yoast. Until
+	 * 0.7.32 every page pointed at page 1, telling search engines the later
+	 * pages were duplicates. A page number past the post's last page keeps the
+	 * permalink.
+	 *
+	 * @param bool $front A static front page: its pages are /page/N/.
+	 */
+	private static function postPage( string $link, Context $context, bool $front ): string {
+		$page = $context->pageNumber();
+		if ( $page < 2 || $page > $context->pageCount() ) {
+			return $link;
+		}
+		if ( '' === (string) get_option( 'permalink_structure' ) ) {
+			return add_query_arg( 'page', $page, $link );
+		}
+		$base = $front ? ( $GLOBALS['wp_rewrite']->pagination_base ?? 'page' ) . '/' : '';
+		return trailingslashit( $link ) . user_trailingslashit( $base . $page, 'single_paged' );
 	}
 
 	private static function pagenum( Context $context ): string {

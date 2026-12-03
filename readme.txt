@@ -4,7 +4,7 @@ Tags: seo, schema, sitemap, opengraph, indexnow
 Requires at least: 6.0
 Tested up to: 6.8
 Requires PHP: 8.1
-Stable tag: 0.7.29
+Stable tag: 0.7.40
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
  
@@ -53,7 +53,11 @@ Questions, bug reports, and feature requests are welcome — email **ted@heirloo
 3. Visit **Heirloom SEO** in the admin menu to configure.
 
 Theme authors can output breadcrumbs with `<?php heirloom_seo_breadcrumbs(); ?>`
-or the `[heirloom_breadcrumbs]` shortcode.
+or the `[heirloom_breadcrumbs]` shortcode. A post with Yoast's
+`[wpseo_breadcrumb]` shortcode shows Heirloom's breadcrumbs once Yoast SEO is
+deactivated. So does a theme still calling Yoast's `yoast_breadcrumb()`, where
+Yoast's breadcrumbs were turned on (carried over from Yoast; Advanced tab,
+"Theme's Yoast breadcrumbs").
 
 == Frequently Asked Questions ==
 
@@ -84,6 +88,66 @@ them after a confirmation, and `--exclude=<ids>` to skip posts you've changed
 on purpose since the import.
 
 == Changelog ==
+
+= 0.7.40 =
+* Fixed: a post whose featured image was deleted from the Media Library, or whose featured image ID points at something that isn't an image (as imported posts can), printed no og:image at all, and the first picture in the content and the default share image weren't used either. Such an ID is now passed over, and the next image in line is shared. The same goes for a deleted Social image on a post, and for a deleted default share image, which now gives way to the site icon.
+* Fixed: a post's Social image saved as "0" printed og:image as "http://0". It now counts as no Social image.
+
+= 0.7.39 =
+* Fixed: when a share image has no copy at the share size (1200×630), for example one uploaded before Heirloom was installed, og:image points at the full image but announced a smaller width and height: WordPress's numbers for fitting it into that size, such as 945×630 for a 1000×667 image. The image's real width and height are printed now. Images with a copy at the share size are unchanged.
+
+= 0.7.38 =
+* Fixed: a page with no featured image and no Social image shares the first picture in its content, but the share tags left out that picture's width and height. Without them, Facebook shows the first share of a new picture with no image while it processes it. That picture is now traced to its Media Library entry, and gets the share sizes, dimensions and alt text a featured image gets. One that isn't in the Media Library but is a file in uploads gets its size from the file; pictures on other sites are left as they were.
+
+= 0.7.37 =
+* Fixed: the sitemap listed taxonomies that have no pages for visitors, such as GenerateBlocks Pro's pattern collections. Their links redirect to the home page, and Search Console reports a redirect in a sitemap as an error. Only taxonomies with public archive pages are listed now, as in WordPress's own sitemaps. The index is rebuilt after the update, and the dropped sitemap answers "not found" at once.
+
+= 0.7.36 =
+* New: Yoast's breadcrumb settings carry over, under "Breadcrumbs" in "Carry over Yoast SEO settings" (Tools tab), with `wp heirloom-seo import yoast --settings-only --only=breadcrumbs`, and on first activation. The separator, home text, prefix ("You are here:"), the archive, search and 404 texts, "Show Blog page", "Bold the last page", and whether a post's trail shows its category: Yoast's default showed none, Heirloom's shows the primary category. Each has a new setting on the Advanced tab. An empty home text now leaves out the home link, as in Yoast, and the separator can be HTML, such as an icon.
+* Changed: a theme's `yoast_breadcrumb()` call shows Heirloom's breadcrumbs only where Yoast's did: with Yoast's "Enable breadcrumbs for your theme" on (carried over), or a theme that declares Yoast breadcrumb support. Before, it printed a trail on sites that had Yoast's breadcrumbs turned off, where readers had never seen one. Advanced tab: "Theme's Yoast breadcrumbs". The `[wpseo_breadcrumb]` shortcode in posts still shows them, as under Yoast.
+
+= 0.7.35 =
+* Fixed: resuming a stopped import now keeps its "Overwrite existing Heirloom values" setting. After a new scan the box came back unticked, so resuming a run that was overwriting skipped every post after the stopping point and still said "Done". The Tools tab now shows the stopped run's setting and resumes with it. `wp heirloom-seo import` won't resume in the other mode: it says to repeat the flag, or to start over with `--restart`.
+* Fixed: a theme that writes `echo yoast_breadcrumb( … )` showed the breadcrumbs twice. Like Yoast's, Heirloom's stand-in now returns nothing when it prints them.
+* Fixed: carrying over Yoast's site identity for a person left out that person's profile links. Their website and the social profiles on their user profile (Facebook, X and the rest), which Yoast listed for search engines, now fill Heirloom's social profile URLs when that field is empty.
+* Fixed: a category or tag's noindex set to "0" from WP-CLI or another plugin kept the archive out of the sitemap while its page said index, and "false" turned noindex on. Both now mean off.
+* Fixed: SEO Health now warns when the News sitemap's category or tag has been renamed or deleted, instead of reporting "0 posts from the last 48 hours".
+
+= 0.7.34 =
+* New: imports from Yoast, Rank Math, All in One SEO and The SEO Framework can be resumed. If an import stops (a closed tab, a timeout, a server error), the next scan offers "Resume" from where it stopped, or "Start over". A batch the server fails is tried again three times before the import pauses. `wp heirloom-seo import` resumes on its own too: add `--restart` to start from the first post, or `--after=<post-id>` to start after a given post. Importing a very large site is also faster, since each batch now picks up where the last one ended instead of counting past every post before it.
+* New: a front page meta description setting (Titles tab), for a front page that lists your latest posts or a static front page with no SEO description of its own. Variables work there. It used to be the site's tagline, with no way to change it.
+* New: per-category and per-tag SEO description and "Hide from search engines (noindex)", on the category or tag's edit screen. A hidden archive also leaves the sitemap. The Yoast import brings over Yoast's description and noindex for each category and tag.
+* New: Tools → "Carry over Yoast SEO settings" also covers Yoast's noindex for author, date and tag archives, its default share image and X username, its site identity for structured data (person or organization, name, logo, social profiles), and its front page description. As before, only settings still at Heirloom's defaults are listed, and you pick which groups to carry over. Activating Heirloom SEO for the first time on a site with Yoast's settings carries them over too.
+* New: themes and posts still calling Yoast's breadcrumbs show Heirloom's instead once Yoast is gone: `yoast_breadcrumb()` and the `[wpseo_breadcrumb]` shortcode. A theme that called `yoast_breadcrumb()` without checking for it used to stop with an error. Turn this off with the `heirloom_seo_yoast_compat` filter.
+* New: SEO Health warns about what makes sitemaps fail quietly: a cache folder WordPress can't write to, sitemap pages waiting to be rebuilt, and a Google News sitemap whose rule matches no category or tag (so it lists nothing).
+* New: `wp heirloom-seo audit` exits with status 1 when a check reports an error, for use in scripts and monitoring. Add `--strict` to count warnings too, and `--format=json` for machine-readable output.
+
+= 0.7.33 =
+* Fixed: in the Classic editor, Preview Changes saved the Heirloom SEO box's unsaved values (SEO title, description, noindex and the rest) to the published post. Updating a post whose text had changed also cleared its primary category. Both came from WordPress saving a revision or preview copy with the same form data; the box now saves only with the post itself.
+* Fixed: the emoji fix in 0.7.32 covered only saves from the post editor. A title or description written by WP-CLI, a scheduled task or another plugin, on a site whose database stores text as utf8mb3, still lost an emoji (and skipped Heirloom's cleaning of the text). Every write now goes through it.
+* Fixed: on those sites, an emoji in a post's SEO description showed in its Heirloom box as a code such as "&#x1f680;" and went back that way on the next save. The box now shows the emoji.
+* Fixed: with "Enable /news-sitemap.xml" unticked (Sitemaps tab), the sitemap index left the News sitemap out, but its address still served one. It now answers "not found". Ticking or unticking it refreshes only the News sitemap and the index, not every sitemap.
+* Fixed: a post's own title or description imported from Rank Math printed Rank Math variables Heirloom doesn't share as written, such as "%sitedesc%" or "%currentyear%". They now come over as Heirloom's equivalents (Rank Math's %page% is Heirloom's %pagination%, its %sitedesc% Heirloom's %tagline%, and so on), the date variables print the date, and any other Rank Math variable is removed. To redo posts imported before, run the Rank Math import again with "Overwrite existing Heirloom values" ticked (`--overwrite` in WP-CLI); that also replaces titles and descriptions edited since.
+* Improved: `wp heirloom-seo import` empties WordPress's in-memory cache after every batch, so importing a large site no longer runs out of memory partway through.
+
+= 0.7.32 =
+* Changed: the Yoast import no longer changes Heirloom SEO's settings. Before, one click meant for per-post data also replaced the title formats and separator, the RSS attribution setting and empty verification codes. Yoast's site settings now have their own box under Tools → "Carry over Yoast SEO settings". It lists what differs in three groups (site verification codes, the RSS attribution line, title formats and separator), shows each title format as it is now and as it would become, and carries over only the groups you tick. Verification codes start ticked, because they only fill empty fields and change nothing visitors see. As before, only settings still at Heirloom's defaults are listed, and a value you've edited stays. From WP-CLI: `wp heirloom-seo import yoast --settings-only`, with `--only=verification,feed,titles` and `--dry-run`. When Heirloom is first activated it still carries everything over, as before.
+* New: SEO Health warns when Yoast SEO has a site verification code (Google, Bing, Pinterest or Baidu) that Heirloom SEO isn't printing, because a search console verified by its meta tag eventually drops the site's verified ownership.
+* New: a primary category for posts in more than one category, as in Yoast SEO. Set it in the post's Heirloom SEO box (the field appears when the post has two or more categories). It is used for the breadcrumb trail, the %category% title variable and the article section in schema, and, when the permalink structure contains %category%, for the post's address. The Yoast import now carries Yoast's primary category over, so posts keep the breadcrumb and, on such sites, the address Yoast gave them; on a site already running Heirloom, run the Yoast import again (on a large site, `wp heirloom-seo import yoast` from WP-CLI). A post without one uses its first category, as before.
+* Fixed: page 2 and later of a post split into pages (the Page Break block, or <!--nextpage-->) gave page 1's address as their canonical URL, which tells search engines to drop those pages. Each page now names its own address, as WordPress's own canonical tag does, and og:url follows.
+* Fixed: with "noindex tag archives" or "noindex author archives" ticked (Robots tab), the sitemaps still listed those archives, so search engines were sent pages marked not to be indexed (Search Console reports them as "Submitted URL marked noindex"). They are now left out. Ticking or unticking either setting refreshes the sitemap index and those archives' sitemaps only.
+* Fixed: on sites whose database stores text as utf8mb3 (common on older MySQL setups), saving an SEO title or description that held an emoji silently failed, and the old text stayed. Emoji are now stored the way WordPress stores them in post titles on such sites, and print as typed.
+* Improved: updating Heirloom SEO no longer marks every sitemap out of date. Sitemaps written in an older format are still always rebuilt; otherwise only the sitemap index is rebuilt after an update, and on a large site the pages aren't all rebuilt in the following hours. `wp heirloom-seo sitemap regenerate` is no longer needed after an update.
+
+= 0.7.31 =
+* Fixed: adding one of Heirloom's internal routing parameters to any page's address made that page answer with a sitemap, llms.txt, the IndexNow key or a redirect to /sitemap.xml. On a host whose page cache ignores the query string, that answer could then be served to everyone who visited the page, for example a home page that redirected to the sitemap. These parameters now count only when Heirloom's own addresses (/sitemap.xml and the other sitemaps, /llms.txt, the IndexNow key file) set them. Sites using plain permalinks are unchanged.
+* Fixed: %category% in a title format, or in a post's own SEO title or description, was saved as "tegory%", which then showed in titles. WordPress's text cleaner removes anything that looks like an encoded character, and "%ca" does. Title formats and a post's own title and description are now cleaned without that step. Formats carried over from Yoast were hit too, because Yoast's %%category%% and %%primary_category%% come over as %category%. If a title format on the Titles tab shows "tegory%", type %category% there again. A post's own title imported that way can be corrected in its Heirloom box, or by running the Yoast import again with `--overwrite`, which also replaces titles and descriptions edited since the import.
+* Fixed: a title format left empty in Yoast's settings, where Yoast printed its built-in format, didn't come over, so Heirloom's different default stayed (posts kept "by" and the author's name, for example). Such a format now comes over as the one Yoast printed, and the warning about a different Tags format compares the formats Yoast printed. Run the Yoast import again to pick this up.
+* Fixed: a post's own title or description imported from Yoast printed Yoast variables Heirloom doesn't have as written, such as "Best VPNs of %%currentyear%%". %%currentyear%%, %%currentmonth%%, %%currentday%% and %%currentdate%% now print the date as Yoast printed it, and any other Yoast variable is removed, as Yoast removed one it couldn't fill. An imported description holding variables, such as Yoast's %%excerpt%%, now has them filled in instead of printed. A separator left twice in a row by an empty variable now prints once.
+* Hardened: the page title is escaped the way WordPress escapes its own, and title formats carried over from Yoast by WP-CLI or on first activation are cleaned as the Titles tab cleans them.
+
+= 0.7.30 =
+* Changed: a new look. Heirloom SEO has its own brand now, a red heirloom tomato with olive leaves, in place of the green leaf it shared with other Orchard Grove Media plugins. The Settings and SEO Health screens open with the Heirloom SEO logo, buttons, tabs and focus rings are olive with tomato accents, and the admin menu shows a small tomato. Only the admin screens changed: your site's pages still get no Heirloom CSS or JavaScript, and no setting or output changed.
 
 = 0.7.29 =
 * Fixed: switching from Yoast SEO changed every title on the site, because Heirloom's title formats differ from Yoast's: posts gained "by" and the author's name, category and tag archives lost "Archives", the separator became an en dash instead of Yoast's hyphen, and paginated pages lost "Page 2 of 5". When Heirloom is first activated, and when you run the Yoast import, Yoast's title formats and separator now replace Heirloom's wherever Heirloom's are still the defaults; one you have edited in Heirloom stays. On a site already running Heirloom, run the Yoast import again; `wp heirloom-seo import yoast --dry-run` first lists what would change. Heirloom has one format for every post type other than pages and one for every taxonomy, so those come from Yoast's Posts and Categories formats (the import warns when Yoast's Tags format was different). A Yoast format using a variable Heirloom doesn't have, such as %%currentyear%%, is left out and named by the import. Date archives keep WordPress's "Month: November 2026" where Yoast printed "November 2026".

@@ -69,11 +69,18 @@
 }
 
 /* ---------- Settings page ---------- */
+/*
+ * Brand colours (the Heirloom SEO kit, "Classic tomato"):
+ *   olive  #30402A — buttons, active tab, focus rings, lettering (11.1:1 on white)
+ *   tomato #CD462B — accents: active-tab underline, icons (4.7:1 on white)
+ *   cream  #F7F2E4 — version pill, progress track, hover fills
+ * Status colours (the SEO Health dots, the amber notice) stay WordPress's own.
+ */
 .hseo-settings {
 	max-width: 1120px;
 }
 
-/* Header */
+/* Header: the logo and the screen's name are the h1 (Brand::header()). */
 .hseo-header {
 	display: flex;
 	align-items: center;
@@ -82,45 +89,77 @@
 	flex-wrap: wrap;
 	margin: 1rem 0 1.25rem;
 }
-.hseo-brand {
+.hseo-settings h1.hseo-title {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
-	gap: .85rem;
-}
-.hseo-mark {
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	width: 46px;
-	height: 46px;
-	border-radius: 12px;
-	background: #eef4e8;
-	border: 1px solid #d7e6cc;
-	color: #4b7a3f;
-}
-.hseo-mark svg {
-	width: 26px;
-	height: 26px;
-}
-.hseo-brand-text h1 {
+	gap: .4rem .9rem;
 	margin: 0;
 	padding: 0;
-	font-size: 1.5rem;
-	line-height: 1.2;
+	font-size: 1.15rem;
+	font-weight: 600;
+	line-height: 1.3;
+	color: #30402A;
+}
+.hseo-logo {
+	display: block;
+	width: 224px;
+	max-width: 100%;
+	height: auto;
+}
+.hseo-screen {
+	padding-left: .9rem;
+	border-left: 2px solid #E4DCC6;
+}
+@media screen and (max-width: 480px) {
+	.hseo-screen {
+		padding-left: 0;
+		border-left: 0;
+	}
 }
 .hseo-tagline {
-	margin: .15rem 0 0;
+	margin: .45rem 0 0;
 	color: #646970;
 	font-size: .85rem;
 }
 .hseo-version {
 	font-weight: 600;
 	font-size: .8rem;
-	color: #4b7a3f;
-	background: #eef4e8;
-	border: 1px solid #d7e6cc;
+	color: #30402A;
+	background: #F7F2E4;
+	border: 1px solid #E4DCC6;
 	border-radius: 999px;
 	padding: .2rem .7rem;
+}
+
+/* Buttons: olive primary, olive-outlined secondary. */
+.hseo-settings .button-primary {
+	background: #30402A;
+	border-color: #263321;
+	color: #fff;
+	box-shadow: none;
+	text-shadow: none;
+}
+.hseo-settings .button-primary:hover,
+.hseo-settings .button-primary:focus {
+	background: #263321;
+	border-color: #1B2417;
+	color: #fff;
+}
+.hseo-settings .button:not(.button-primary):not(.button-link):not(:disabled):not(.disabled) {
+	color: #30402A;
+	border-color: #30402A;
+	background: #fff;
+}
+.hseo-settings .button:not(.button-primary):not(.button-link):not(:disabled):not(.disabled):hover {
+	color: #263321;
+	border-color: #263321;
+	background: #F7F2E4;
+}
+.hseo-settings .button:focus,
+.hseo-settings .button-primary:focus {
+	box-shadow: 0 0 0 1px #fff, 0 0 0 3px rgba(48, 64, 42, .55);
+	outline: 2px solid transparent;
 }
 
 /* Tabs */
@@ -152,13 +191,16 @@
 	background: #f6f7f7;
 }
 .hseo-tab.is-active {
-	color: #2c4f22;
+	color: #30402A;
 	background: #fff;
-	border-bottom-color: #5b8c3e;
+	border-bottom-color: #CD462B;
+}
+.hseo-tab.is-active .dashicons {
+	color: #CD462B;
 }
 .hseo-tab:focus {
 	outline: none;
-	box-shadow: 0 0 0 2px rgba(91, 140, 62, .35);
+	box-shadow: 0 0 0 2px rgba(48, 64, 42, .45);
 }
 
 /* Layout + cards */
@@ -215,8 +257,8 @@
 .hseo-card .form-table input:focus,
 .hseo-card .form-table textarea:focus,
 .hseo-card .form-table select:focus {
-	border-color: #5b8c3e;
-	box-shadow: 0 0 0 1px #5b8c3e;
+	border-color: #30402A;
+	box-shadow: 0 0 0 1px #30402A;
 }
 
 .hseo-inline-notice {
@@ -257,10 +299,19 @@
 	gap: .5rem;
 	padding: .4rem .5rem;
 	border-radius: 6px;
+	color: #30402A;
 	text-decoration: none;
 }
 .hseo-links a:hover {
-	background: #f6f7f7;
+	color: #1B2417;
+	background: #F7F2E4;
+}
+.hseo-links a:focus {
+	box-shadow: 0 0 0 2px rgba(48, 64, 42, .55);
+	outline: 2px solid transparent;
+}
+.hseo-links .dashicons {
+	color: #CD462B;
 }
 .hseo-aside-foot {
 	margin: 1rem 0 0;
@@ -326,7 +377,8 @@
 .hseo-migrate-bar {
 	height: 8px;
 	margin: .5rem 0 .25rem;
-	background: #eef4e8;
+	background: #F7F2E4;
+	box-shadow: inset 0 0 0 1px #E4DCC6;
 	border-radius: 999px;
 	overflow: hidden;
 }
@@ -334,7 +386,7 @@
 	display: block;
 	height: 100%;
 	width: 0;
-	background: #5b8c3e;
+	background: #30402A;
 	transition: width .2s ease;
 }
 .hseo-migrate-progress em {

@@ -4,6 +4,7 @@ declare( strict_types=1 );
 namespace OrchardGrove\HeirloomSeo\Audit;
 
 use OrchardGrove\HeirloomSeo\ModuleInterface;
+use OrchardGrove\HeirloomSeo\Settings\Brand;
 use OrchardGrove\HeirloomSeo\Settings\Options;
 
 defined( 'ABSPATH' ) || exit;
@@ -59,16 +60,7 @@ final class Screen implements ModuleInterface {
 		$run_url = wp_nonce_url( add_query_arg( [ 'page' => 'heirloom-seo-health', 'run' => '1' ], admin_url( 'admin.php' ) ), 'heirloom_seo_audit' );
 		?>
 		<div class="wrap hseo-settings">
-			<div class="hseo-header">
-				<div class="hseo-brand">
-					<span class="hseo-mark" aria-hidden="true"><span class="dashicons dashicons-heart"></span></span>
-					<div class="hseo-brand-text">
-						<h1><?php esc_html_e( 'SEO Health', 'heirloom-seo' ); ?></h1>
-						<p class="hseo-tagline"><?php esc_html_e( 'Practical diagnostics — no score, no gimmicks.', 'heirloom-seo' ); ?></p>
-					</div>
-				</div>
-			</div>
-			<hr class="wp-header-end" />
+			<?php Brand::header( __( 'SEO Health', 'heirloom-seo' ), __( 'Practical diagnostics — no score, no gimmicks.', 'heirloom-seo' ) ); ?>
 
 			<div class="hseo-layout">
 				<div class="hseo-main">

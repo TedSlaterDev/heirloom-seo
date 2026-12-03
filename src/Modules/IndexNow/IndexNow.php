@@ -5,6 +5,7 @@ namespace OrchardGrove\HeirloomSeo\Modules\IndexNow;
 
 use OrchardGrove\HeirloomSeo\ModuleInterface;
 use OrchardGrove\HeirloomSeo\Settings\Options;
+use OrchardGrove\HeirloomSeo\Support\Routes;
 use OrchardGrove\HeirloomSeo\Support\Visibility;
 use WP_Post;
 
@@ -38,6 +39,7 @@ final class IndexNow implements ModuleInterface {
 	public function register(): void {
 		add_action( 'init', [ $this, 'addRewrite' ] );
 		add_filter( 'query_vars', [ $this, 'queryVars' ] );
+		add_filter( 'request', [ $this, 'routeVars' ] );
 		add_action( 'template_redirect', [ $this, 'maybeServeKey' ], 0 ); // Before redirect_canonical.
 		add_action( 'transition_post_status', [ $this, 'onTransition' ], 10, 3 );
 		add_action( 'shutdown', [ $this, 'flush' ] );
@@ -58,6 +60,17 @@ final class IndexNow implements ModuleInterface {
 	public function queryVars( array $vars ): array {
 		$vars[] = self::QUERY_VAR;
 		return $vars;
+	}
+
+	/**
+	 * Hooked to `request`: the key file only through its rewrite rule, never as
+	 * ?heirloom_indexnow_key= on another page (see Routes).
+	 *
+	 * @param array<string,mixed> $query_vars
+	 * @return array<string,mixed>
+	 */
+	public function routeVars( array $query_vars ): array {
+		return Routes::fromRewriteOnly( $query_vars, [ self::QUERY_VAR ] );
 	}
 
 	public function maybeServeKey(): void {

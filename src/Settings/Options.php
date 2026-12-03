@@ -30,15 +30,17 @@ final class Options {
 				'separator' => '–',
 			],
 			'titles'       => [
-				'front'    => '%sitename% %sep% %tagline%',
-				'home'     => '%sitename% %sep% %tagline%',
-				'post'     => '%title% %sep% %sitename% %sep% by %author%',
-				'page'     => '%title% %sep% %sitename%',
-				'term'     => '%term_title% %sep% %sitename%',
-				'author'   => '%author% %sep% %sitename%',
-				'archive'  => '%archive_title% %sep% %sitename%',
-				'search'   => 'You searched for %search% %sep% %sitename%',
-				'notfound' => 'Page not found %sep% %sitename%',
+				'front'      => '%sitename% %sep% %tagline%',
+				'home'       => '%sitename% %sep% %tagline%',
+				'post'       => '%title% %sep% %sitename% %sep% by %author%',
+				'page'       => '%title% %sep% %sitename%',
+				'term'       => '%term_title% %sep% %sitename%',
+				'author'     => '%author% %sep% %sitename%',
+				'archive'    => '%archive_title% %sep% %sitename%',
+				'search'     => 'You searched for %search% %sep% %sitename%',
+				'notfound'   => 'Page not found %sep% %sitename%',
+				// The front page's meta description; '' = the tagline (or a static front page's excerpt).
+				'front_desc' => '',
 			],
 			'social'       => [
 				'default_image'      => '',
@@ -111,9 +113,19 @@ final class Options {
 				'rss_text'        => 'The post %post_link% appeared first on %site_link%.',
 			],
 			'breadcrumbs'  => [
-				'enabled'    => true,
-				'home_label' => 'Home',
-				'separator'  => '&raquo;',
+				'enabled'        => true,
+				'home_label'     => 'Home', // '' = no home crumb, as Yoast's empty field (0.7.36).
+				'separator'      => '&raquo;',
+				// 0.7.36, each one of Yoast's breadcrumb settings. An empty text
+				// keeps Heirloom's own wording.
+				'theme_call'     => false, // Print the trail where the theme calls yoast_breadcrumb().
+				'prefix'         => '',    // Before the trail, e.g. "You are here:".
+				'post_category'  => true,  // The primary category in a post's trail.
+				'blog_page'      => false, // The posts page in a post's trail (static front page).
+				'bold_last'      => false,
+				'archive_prefix' => '',    // Before an author's name or a date.
+				'search_prefix'  => '',    // Before the search terms.
+				'notfound_label' => '',    // The 404 page's crumb.
 			],
 			'ai'           => [
 				'llms_enabled'    => false,

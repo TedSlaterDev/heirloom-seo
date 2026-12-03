@@ -58,7 +58,10 @@ final class UninstallTest extends TestCase {
 
 		$this->assertSame( $this->transientPurge(), $this->wpdb->queries[0] ?? null );
 		$this->assertStringStartsWith( 'DELETE FROM wp_postmeta', $this->wpdb->queries[1] ?? '' );
-		$this->assertCount( 2, $this->wpdb->queries );
+		// Categories' and tags' own SEO fields (0.7.34).
+		$this->assertStringStartsWith( 'DELETE FROM wp_termmeta', $this->wpdb->queries[2] ?? '' );
+		$this->assertStringContainsString( '\\_heirloom\\_seo\\_%', $this->wpdb->queries[2] ?? '' );
+		$this->assertCount( 3, $this->wpdb->queries );
 	}
 
 	public function testRemovesOnlyStaticFilesAtThisSitesOwnPaths(): void {
@@ -116,6 +119,7 @@ final class UninstallTest extends TestCase {
 		return new class() {
 			public string $options  = 'wp_options';
 			public string $postmeta = 'wp_postmeta';
+			public string $termmeta = 'wp_termmeta';
 
 			/** @var string[] */
 			public array $queries = [];

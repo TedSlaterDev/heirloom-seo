@@ -122,6 +122,33 @@ final class FileCache {
 	}
 
 	/**
+	 * Keys marked stale and not rebuilt since (a `.stale` copy, no `.cache`).
+	 *
+	 * @return string[]
+	 */
+	public static function staleKeys( string $prefix ): array {
+		$dir = self::dir();
+		if ( ! is_dir( $dir ) ) {
+			return [];
+		}
+		$safe = (string) preg_replace( '/[^A-Za-z0-9_\-]/', '', $prefix );
+		$keys = [];
+		foreach ( glob( trailingslashit( $dir ) . $safe . '*.stale' ) ?: [] as $file ) {
+			$key = basename( $file, '.stale' );
+			if ( ! file_exists( self::path( $key ) ) ) {
+				$keys[] = $key;
+			}
+		}
+		return $keys;
+	}
+
+	/** Whether copies can be saved: the folder is writable, or can be made in a writable uploads folder. */
+	public static function writable(): bool {
+		$dir = self::dir();
+		return is_dir( $dir ) ? wp_is_writable( $dir ) : wp_is_writable( dirname( $dir ) );
+	}
+
+	/**
 	 * Nothing stays fresh. Sitemap copies (index, news, sub_*) are kept as
 	 * `.stale`: still servable while every build slot is busy, and what a
 	 * page's rebuild compares against to tell whether it changed. Everything

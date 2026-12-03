@@ -26,13 +26,14 @@ abstract class AbstractMetaSource implements SourceInterface {
 		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(DISTINCT post_id) FROM {$wpdb->postmeta} WHERE meta_key IN ($placeholders) AND meta_value <> ''", ...$keys ) );
 	}
 
-	public function postIds( int $offset, int $limit ): array {
+	public function postIdsAfter( int $after_id, int $limit ): array {
 		global $wpdb;
 		$keys         = $this->detectKeys();
 		$placeholders = implode( ',', array_fill( 0, count( $keys ), '%s' ) );
-		$params       = array_merge( $keys, [ $limit, $offset ] );
+		$params       = array_merge( [ $after_id ], $keys, [ $limit ] );
+		// Walks postmeta's post_id index from the cursor and stops after $limit.
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
-		$ids = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT post_id FROM {$wpdb->postmeta} WHERE meta_key IN ($placeholders) AND meta_value <> '' ORDER BY post_id ASC LIMIT %d OFFSET %d", ...$params ) );
+		$ids = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT post_id FROM {$wpdb->postmeta} WHERE post_id > %d AND meta_key IN ($placeholders) AND meta_value <> '' ORDER BY post_id ASC LIMIT %d", ...$params ) );
 		return array_map( 'intval', $ids );
 	}
 

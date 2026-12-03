@@ -9,6 +9,7 @@ use OrchardGrove\HeirloomSeo\Migration\Ajax;
 use OrchardGrove\HeirloomSeo\Migration\Yoast;
 use OrchardGrove\HeirloomSeo\Plugin;
 use OrchardGrove\HeirloomSeo\Settings\Options;
+use OrchardGrove\HeirloomSeo\Settings\SettingsPage;
 use OrchardGrove\HeirloomSeo\Tests\TestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
 
@@ -185,7 +186,7 @@ final class YoastSettingsTest extends TestCase {
 		self::assertNotContains( Options::OPTION, $this->writes );
 	}
 
-	public function testAdminImportCarriesThemOverWithTheFirstBatchAndSaysSo(): void {
+	public function testAdminImportLeavesSettingsAloneAndPointsToTheirBox(): void {
 		$this->store['wpseo_titles']    = [ 'rssbefore' => '', 'rssafter' => '' ];
 		$this->store['wpseo']           = [ 'googleverify' => 'abc-123', 'yandexverify' => '0f0f' ];
 		$this->store[ Options::OPTION ] = [];
@@ -205,7 +206,7 @@ final class YoastSettingsTest extends TestCase {
 		$import = static function ( string $source, int $offset ) use ( &$sent ): array {
 			$_POST['op']     = 'import';
 			$_POST['source'] = $source;
-			$_POST['offset'] = (string) $offset;
+			$_POST['after']  = (string) $offset;
 			try {
 				( new Ajax() )->handle();
 			} catch ( \RuntimeException $e ) {
@@ -216,35 +217,76 @@ final class YoastSettingsTest extends TestCase {
 
 		self::assertSame( [], $import( 'yoast', 100 ) );
 		self::assertSame( [], $import( 'rankmath', 0 ) );
-		self::assertSame( [], $this->store[ Options::OPTION ], 'a later batch, or another source, carries nothing over' );
 
 		self::assertSame(
-			[
-				"Turned off the RSS attribution line: Yoast's RSS before/after text is empty, so its feed had none.",
-				"Carried over Yoast's site verification codes: Google.",
-				self::YANDEX_WARNING,
-			],
-			$import( 'yoast', 0 )
+			[ 'Some of Yoast’s site settings differ from Heirloom SEO’s (site verification codes, RSS attribution setting). This import doesn’t change settings: review them under “Carry over Yoast SEO settings”, below.' ],
+			$import( 'yoast', 0 ),
+			'the first batch says so, once'
 		);
-		self::assertSame( [ 'feed' => [ 'rss_attribution' => false ], 'verification' => [ 'google' => 'abc-123' ] ], $this->store[ Options::OPTION ] );
+		self::assertSame( [], $this->store[ Options::OPTION ], 'a click meant for post data changes no setting (0.7.32)' );
+
+		Yoast::carryOverSettings();
+		self::assertSame( [], $import( 'yoast', 0 ), 'nothing left to point at' );
 	}
 
-	public function testCliImportCarriesItOverAndSaysSo(): void {
+	public function testCliCarriesItOverWithSettingsOnlyAndSaysSo(): void {
 		$this->store['wpseo_titles'] = [ 'rssbefore' => '', 'rssafter' => '' ];
 		$this->stubImport();
 
-		( new Commands() )->import( [ 'yoast' ], [ 'dry-run' => '' ] );
-		self::assertArrayNotHasKey( Options::OPTION, $this->store );
-		self::assertContains( [ 'log', "Would turn off the RSS attribution line: Yoast's RSS before/after text is empty, so its feed had none." ], \WP_CLI::$messages );
+		( new Commands() )->import( [ 'yoast' ], [] );
+		self::assertArrayNotHasKey( Options::OPTION, $this->store, 'the post import changes no setting (0.7.32)' );
+		self::assertSame(
+			[
+				[ 'success', 'Heirloom SEO imported data for 0 posts from Yoast SEO.' ],
+				[ 'log', "Some of Yoast's site settings differ from Heirloom SEO's (RSS attribution setting). This import doesn't change settings. Review them with: wp heirloom-seo import yoast --settings-only --dry-run" ],
+			],
+			\WP_CLI::$messages
+		);
 
 		\WP_CLI::$messages = [];
-		( new Commands() )->import( [ 'yoast' ], [] );
+		( new Commands() )->import( [ 'yoast' ], [ 'settings-only' => '', 'dry-run' => '' ] );
+		self::assertArrayNotHasKey( Options::OPTION, $this->store );
+		self::assertSame(
+			[
+				[ 'log', "Would turn off the RSS attribution line: Yoast's RSS before/after text is empty, so its feed had none." ],
+				[ 'success', 'Would carry over 1 setting from Yoast SEO.' ],
+			],
+			\WP_CLI::$messages
+		);
+
+		\WP_CLI::$messages = [];
+		( new Commands() )->import( [ 'yoast' ], [ 'settings-only' => '' ] );
 		self::assertSame( [ 'feed' => [ 'rss_attribution' => false ] ], $this->store[ Options::OPTION ] );
 		self::assertContains( [ 'log', "Turned off the RSS attribution line: Yoast's RSS before/after text is empty, so its feed had none." ], \WP_CLI::$messages );
 
 		\WP_CLI::$messages = [];
 		( new Commands() )->import( [ 'yoast' ], [] );
-		self::assertSame( [ 'success', 'Heirloom SEO imported data for 0 posts from Yoast SEO.' ], \WP_CLI::$messages[0] ?? null, 'nothing to say the second time' );
+		self::assertSame( [ [ 'success', 'Heirloom SEO imported data for 0 posts from Yoast SEO.' ] ], \WP_CLI::$messages, 'nothing to point at the second time' );
+	}
+
+	public function testCliSettingsOnlyTakesAGroupListAndNeedsNoPostData(): void {
+		$this->store['wpseo_titles'] = [ 'rssbefore' => '', 'rssafter' => '' ];
+		$this->store['wpseo']        = [ 'googleverify' => 'abc' ];
+		$GLOBALS['wpdb']             = null; // No post data at all: --settings-only never counts it.
+
+		( new Commands() )->import( [ 'yoast' ], [ 'settings-only' => '', 'only' => ' verification ' ] );
+		self::assertSame( [ 'verification' => [ 'google' => 'abc' ] ], $this->store[ Options::OPTION ] );
+
+		foreach ( [ [ 'settings-only' => '', 'only' => 'verification,bogus' ], [ 'settings-only' => '', 'only' => ',' ], [ 'only' => 'feed' ] ] as $assoc ) {
+			try {
+				( new Commands() )->import( [ 'yoast' ], $assoc );
+				self::fail( 'expected an error for ' . json_encode( $assoc ) );
+			} catch ( \RuntimeException $e ) {
+				self::assertStringStartsWith( '--only ', $e->getMessage() );
+			}
+		}
+		try {
+			( new Commands() )->import( [ 'rankmath' ], [ 'settings-only' => '' ] );
+			self::fail( 'expected an error' );
+		} catch ( \RuntimeException $e ) {
+			self::assertSame( '--settings-only works with yoast only.', $e->getMessage() );
+		}
+		self::assertSame( [ 'verification' => [ 'google' => 'abc' ] ], $this->store[ Options::OPTION ], 'a bad call changes nothing' );
 	}
 
 	public function testCarriesOverYoastsVerificationCodes(): void {
@@ -328,18 +370,18 @@ final class YoastSettingsTest extends TestCase {
 		self::assertSame( [ 'Heirloom SEO has no setting for these Yoast site verification codes: Yandex, Ahrefs. Without Yoast their meta tags are gone, so verify the site with those services another way (a DNS record, for example).' ], Yoast::carryOverReport( [] )['warnings'] );
 	}
 
-	public function testCliImportCarriesTheCodesOverAndWarnsAboutTheRest(): void {
+	public function testCliSettingsOnlyCarriesTheCodesOverAndWarnsAboutTheRest(): void {
 		$this->store['wpseo'] = [ 'googleverify' => 'abc', 'msverify' => 'ABC123', 'yandexverify' => '0f0f' ];
 		$this->stubImport();
 
-		( new Commands() )->import( [ 'yoast' ], [] );
+		( new Commands() )->import( [ 'yoast' ], [ 'settings-only' => '' ] );
 
 		self::assertSame( [ 'verification' => [ 'google' => 'abc', 'bing' => 'ABC123' ] ], $this->store[ Options::OPTION ] );
 		self::assertSame(
 			[
 				[ 'log', "Carried over Yoast's site verification codes: Google, Bing." ],
 				[ 'warning', self::YANDEX_WARNING ],
-				[ 'success', 'Heirloom SEO imported data for 0 posts from Yoast SEO.' ],
+				[ 'success', 'Carried over 2 settings from Yoast SEO.' ],
 			],
 			\WP_CLI::$messages
 		);
@@ -452,10 +494,60 @@ final class YoastSettingsTest extends TestCase {
 		self::assertSame( '%archive_title% %pagination% %sep% %sitename%', $this->store[ Options::OPTION ]['titles']['archive'] );
 	}
 
-	public function testEmptyOrMissingFormatsKeepHeirloomsOwn(): void {
-		$this->store['wpseo_titles'] = [ 'title-post' => '  ', 'title-page' => null, 'separator' => 'sc-unknown' ];
+	/**
+	 * Yoast stores a cleared format as '' and then prints its built-in one there
+	 * (every Yoast presentation falls back to get_title_default()), so that is
+	 * the title the site had: "Jane, Author at Site", not Heirloom's "Jane – Site".
+	 */
+	public function testAFormatYoastStoredEmptyComesOverAsYoastsBuiltInOne(): void {
+		$this->store['wpseo_titles'] = [
+			'title-post'         => '  ',
+			'title-author-wpseo' => '',
+			'title-search-wpseo' => '',
+			'title-404-wpseo'    => '',
+		];
+
+		self::assertSame( [ 'titles.post', 'titles.author', 'titles.search' ], Yoast::carryOverSettings() );
+		$titles = $this->store[ Options::OPTION ]['titles'];
+		self::assertSame( '%title% %pagination% %sep% %sitename%', $titles['post'] );
+		self::assertSame( '%author%, Author at %sitename% %pagination%', $titles['author'] );
+		self::assertSame( 'You searched for %search% %pagination% %sep% %sitename%', $titles['search'] );
+		self::assertArrayNotHasKey( 'notfound', $titles, "Yoast's built-in 404 format is Heirloom's own" );
+		self::assertSame( [], Yoast::carryOverReport( [ 'titles.post', 'titles.author', 'titles.search' ] )['warnings'] );
+	}
+
+	public function testMissingFormatsAndAnUnknownSeparatorChangeNothing(): void {
+		$this->store['wpseo_titles'] = [ 'title-page' => null, 'separator' => 'sc-unknown' ];
 
 		self::assertSame( [], Yoast::carryOverSettings() );
+	}
+
+	public function testATagFormatStoredEmptyIsYoastsBuiltInOneWhenComparedWithCategories(): void {
+		$this->store['wpseo_titles'] = [
+			'title-tax-category' => '%%term_title%% %%sep%% Topics %%sep%% %%sitename%%',
+			'title-tax-post_tag' => '',
+		];
+
+		$changed = Yoast::carryOverSettings();
+		self::assertSame( [ 'titles.term' ], $changed );
+		self::assertSame(
+			[ "Heirloom SEO has one title format for category and tag archives. Yoast's category format was carried over; Yoast had a different one for tags, so tag archive titles change." ],
+			Yoast::carryOverReport( $changed )['warnings'],
+			'Yoast titled tags "%%term_title%% Archives …", unlike categories'
+		);
+
+		// Categories set to what Yoast printed for an empty tag format: tag titles don't change.
+		$this->store['wpseo_titles']['title-tax-category'] = '%%term_title%% Archives %%page%% %%sep%% %%sitename%%';
+		self::assertSame( [], Yoast::carryOverReport( [ 'titles.term' ] )['warnings'] );
+	}
+
+	/** The Titles tab's sanitizer doesn't run on WP-CLI or first activation, so the carry-over strips markup itself. */
+	public function testACarriedOverFormatIsSanitizedLikeTheTitlesTab(): void {
+		Functions\when( 'sanitize_text_field' )->alias( static fn( $s ) => trim( strip_tags( (string) $s ) ) );
+		$this->store['wpseo_titles'] = [ 'title-page' => '%%title%% <script>alert(1)</script> %%sep%% %%sitename%%' ];
+
+		self::assertSame( [ 'titles.page' ], Yoast::carryOverSettings() );
+		self::assertSame( '%title% alert(1) %sep% %sitename%', $this->store[ Options::OPTION ]['titles']['page'] );
 	}
 
 	#[DataProvider( 'separators' )]
@@ -519,6 +611,135 @@ final class YoastSettingsTest extends TestCase {
 		self::assertSame( [], $this->writes );
 	}
 
+	// The Tools tab box (0.7.32) ---------------------------------------------
+
+	public function testEachGroupCarriesOverOnItsOwn(): void {
+		$this->store['wpseo_titles'] = self::YOAST_TITLES + [ 'rssafter' => '' ];
+		$this->store['wpseo_titles']['rssafter'] = '';
+		$this->store['wpseo']        = [ 'googleverify' => 'abc' ];
+
+		self::assertSame( [ 'verification', 'feed', 'titles' ], array_keys( Yoast::pending() ) );
+		self::assertSame( [ 'verification.google' ], Yoast::carryOverSettings( false, [ 'verification' ] ) );
+		self::assertSame( [ 'verification' => [ 'google' => 'abc' ] ], $this->store[ Options::OPTION ] );
+		self::assertSame( [ 'feed', 'titles' ], array_keys( Yoast::pending() ) );
+
+		self::assertSame( [ 'feed.rss_attribution' ], Yoast::carryOverSettings( false, [ 'feed' ] ) );
+		self::assertSame( [ 'titles' ], array_keys( Yoast::pending() ) );
+		self::assertSame( 'general.separator', Yoast::pending()['titles'][0], 'the separator goes with the formats' );
+		self::assertSame( [], Yoast::carryOverSettings( false, [] ) );
+	}
+
+	public function testTheTitlePreviewShowsNowAndFromYoast(): void {
+		$this->store['wpseo_titles'] = self::YOAST_TITLES;
+		$changes                     = Yoast::titleChanges( Yoast::pending()['titles'] );
+
+		self::assertSame( [ 'label' => 'Separator', 'from' => '–', 'to' => '-' ], $changes[0] );
+		self::assertSame( [ 'label' => 'Posts', 'from' => ( new Options() )->defaults()['titles']['post'], 'to' => '%title% %pagination% %sep% %sitename%' ], $changes[2] );
+		self::assertCount( 8, $changes );
+		self::assertSame( [], $this->writes );
+	}
+
+	public function testTheBoxPreviewsEachGroupAndTicksOnlyTheCodes(): void {
+		$this->store['wpseo_titles'] = [ 'rssbefore' => '', 'rssafter' => '', 'title-tax-category' => '%%term_title%% Archives %%sep%% %%sitename%%' ];
+		$this->store['wpseo']        = [ 'googleverify' => 'abc', 'yandexverify' => '0f0f' ];
+		$html                        = $this->renderBox();
+
+		self::assertSame( 1, preg_match_all( '/<input type="checkbox" name="hseo_groups\[\]" value="(\w+)"\s*checked/', $html, $m ) );
+		self::assertSame( [ 'verification' ], $m[1], 'verification codes only fill empty fields; the rest change what visitors see' );
+		self::assertSame( 3, substr_count( $html, 'name="hseo_groups[]"' ) );
+		self::assertStringContainsString( 'Would carry over Yoast&#039;s site verification codes: Google.', $html );
+		self::assertStringContainsString( "Would turn off the RSS attribution line", $html );
+		self::assertStringContainsString( '<code>%term_title% Archives %sep% %sitename%</code>', $html );
+		self::assertStringContainsString( 'Yandex', $html, 'what can\'t come over is said too' );
+		self::assertSame( [], $this->writes, 'showing the box writes nothing' );
+	}
+
+	public function testNoBoxWithoutYoastAndNoFormOnceNothingDiffers(): void {
+		self::assertSame( '', trim( $this->renderBox() ) );
+
+		$this->store['wpseo'] = [ 'googleverify' => 'abc' ];
+		Yoast::carryOverSettings();
+		$html = $this->renderBox();
+		self::assertStringContainsString( 'Nothing to carry over', $html );
+		self::assertStringNotContainsString( '<form', $html );
+	}
+
+	public function testTheBoxSavesOnlyTheTickedGroups(): void {
+		$this->store['wpseo_titles'] = [ 'rssbefore' => '', 'rssafter' => '', 'separator' => 'sc-pipe' ];
+		$this->store['wpseo']        = [ 'googleverify' => 'abc' ];
+
+		self::assertSame( [ 'hseo_notice' => 'yoast', 'hseo_count' => 2 ], $this->submitBox( [ 'titles', 'feed', 'bogus' ] ) );
+		self::assertSame( [ 'feed' => [ 'rss_attribution' => false ], 'general' => [ 'separator' => '|' ] ], $this->store[ Options::OPTION ] );
+
+		self::assertSame( [ 'hseo_notice' => 'yoast_none' ], $this->submitBox( [ 'bogus' ] ) );
+		self::assertSame( [ 'hseo_notice' => 'yoast_none' ], $this->submitBox( null ) );
+		self::assertArrayNotHasKey( 'verification', $this->store[ Options::OPTION ] );
+	}
+
+	public function testTheBoxNeedsTheRightToManageOptions(): void {
+		$this->store['wpseo'] = [ 'googleverify' => 'abc' ];
+		Functions\when( 'current_user_can' )->justReturn( false );
+		Functions\when( 'wp_die' )->alias( static function () {
+			throw new \RuntimeException( 'died' );
+		} );
+
+		try {
+			( new SettingsPage( new Options() ) )->handleYoastSettings();
+			self::fail( 'expected wp_die' );
+		} catch ( \RuntimeException $e ) {
+			self::assertSame( 'died', $e->getMessage() );
+		}
+		self::assertSame( [], $this->writes );
+	}
+
+	private function renderBox(): string {
+		foreach ( [ 'esc_html', 'esc_attr' ] as $fn ) {
+			Functions\when( $fn )->alias( static fn( $s ) => htmlspecialchars( (string) $s, ENT_QUOTES ) );
+		}
+		Functions\when( 'esc_html_e' )->alias( static function ( $s ) {
+			echo htmlspecialchars( (string) $s, ENT_QUOTES );
+		} );
+		Functions\when( 'admin_url' )->alias( static fn( $p = '' ) => 'https://example.com/wp-admin/' . $p );
+		Functions\when( 'wp_nonce_field' )->justReturn( '' );
+		Functions\when( 'checked' )->alias( static function ( $on ) {
+			echo $on ? ' checked="checked"' : '';
+		} );
+		Functions\when( 'submit_button' )->justReturn( '' );
+		ob_start();
+		( new \ReflectionMethod( SettingsPage::class, 'renderYoastSettings' ) )->invoke( new SettingsPage( new Options() ) );
+		return (string) ob_get_clean();
+	}
+
+	/**
+	 * @param string[]|null $groups
+	 * @return array<string,int|string> the notice args on the redirect
+	 */
+	private function submitBox( ?array $groups ): array {
+		Functions\when( 'current_user_can' )->justReturn( true );
+		Functions\when( 'check_admin_referer' )->justReturn( 1 );
+		Functions\when( 'wp_unslash' )->returnArg( 1 );
+		Functions\when( 'sanitize_key' )->alias( static fn( $k ) => strtolower( (string) preg_replace( '/[^a-z0-9_\-]/i', '', (string) $k ) ) );
+		Functions\when( 'admin_url' )->returnArg( 1 );
+		$args = [];
+		Functions\when( 'add_query_arg' )->alias( static function ( $query ) use ( &$args ) {
+			$args = $query;
+			return 'admin.php';
+		} );
+		Functions\when( 'wp_safe_redirect' )->alias( static function () {
+			throw new \RuntimeException( 'redirected' ); // It exits next.
+		} );
+		$_POST = null === $groups ? [] : [ 'hseo_groups' => $groups ];
+		try {
+			( new SettingsPage( new Options() ) )->handleYoastSettings();
+		} catch ( \RuntimeException $e ) {
+			self::assertSame( 'redirected', $e->getMessage() );
+		} finally {
+			$_POST = [];
+		}
+		unset( $args['page'], $args['tab'] );
+		return $args;
+	}
+
 	public function testAPostsOwnYoastTitleUsesTheSameVariables(): void {
 		$source    = new Yoast();
 		$translate = ( new \ReflectionMethod( $source, 'translateVars' ) )->getClosure( $source );
@@ -536,6 +757,9 @@ final class YoastSettingsTest extends TestCase {
 
 	/** Yoast post meta on three posts; the batches themselves import nothing. */
 	private function stubImport(): void {
+		// The import empties the runtime cache after each batch (ImportCliTest).
+		Functions\when( 'wp_cache_supports' )->justReturn( false );
+		Functions\when( 'WP_CLI\Utils\wp_clear_object_cache' )->justReturn( null );
 		$GLOBALS['wpdb'] = new class() {
 			public string $postmeta = 'wp_postmeta';
 

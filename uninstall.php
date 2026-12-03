@@ -39,6 +39,8 @@ delete_option( 'heirloom_seo_indexnow_static' );
 delete_option( 'heirloom_seo_indexnow_static_path' );
 delete_option( 'heirloom_seo_indexnow_static_failed' );
 delete_option( 'heirloom_seo_sitemap_lastmod' );
+// Where a stopped import would resume: run state, not user data.
+delete_option( 'heirloom_seo_import_state' );
 
 // Remembered share-image URL lookups (Images::CACHE_PREFIX, "hseo_u2i_") are a
 // cache, not user data — clear them regardless of the opt-in. With a persistent
@@ -57,6 +59,8 @@ delete_option( 'heirloom_seo_version' );
 global $wpdb;
 $heirloom_seo_like = $wpdb->esc_like( '_heirloom_seo_' ) . '%';
 $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE meta_key LIKE %s", $heirloom_seo_like ) ); // phpcs:ignore WordPress.DB
+// Categories' and tags' own SEO description and noindex flag (0.7.34).
+$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->termmeta} WHERE meta_key LIKE %s", $heirloom_seo_like ) ); // phpcs:ignore WordPress.DB
 
 // Per-author "hide from search engines" flag (Edit User screen).
 delete_metadata( 'user', 0, 'heirloom_seo_noindex', '', true );

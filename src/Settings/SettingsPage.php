@@ -5,11 +5,13 @@ namespace OrchardGrove\HeirloomSeo\Settings;
 
 use OrchardGrove\HeirloomSeo\ModuleInterface;
 use OrchardGrove\HeirloomSeo\Migration\Ajax;
+use OrchardGrove\HeirloomSeo\Migration\Yoast;
 use OrchardGrove\HeirloomSeo\Modules\Ai\Crawlers;
 use OrchardGrove\HeirloomSeo\Modules\Ai\LlmsTxt;
 use OrchardGrove\HeirloomSeo\Modules\IndexNow\IndexNow;
 use OrchardGrove\HeirloomSeo\Modules\Sitemaps\Sitemaps;
 use OrchardGrove\HeirloomSeo\Support\FileCache;
+use OrchardGrove\HeirloomSeo\Support\Text;
 use OrchardGrove\HeirloomSeo\Support\Visibility;
 
 defined( 'ABSPATH' ) || exit;
@@ -21,8 +23,9 @@ defined( 'ABSPATH' ) || exit;
  */
 final class SettingsPage implements ModuleInterface {
 
-	/** Settings that decide only what the News sitemap lists. */
+	/** Settings that decide only what the News sitemap lists (or whether it is served). */
 	private const NEWS_SETTINGS = [
+		'sitemaps.news_enabled',
 		'schema.news_scope',
 		'schema.news_category',
 		'schema.news_tag',
@@ -71,6 +74,7 @@ final class SettingsPage implements ModuleInterface {
 		add_action( 'admin_post_heirloom_seo_regen_key', [ $this, 'handleRegenKey' ] );
 		add_action( 'admin_post_heirloom_seo_export_settings', [ $this, 'handleExport' ] );
 		add_action( 'admin_post_heirloom_seo_import_settings', [ $this, 'handleImport' ] );
+		add_action( 'admin_post_heirloom_seo_yoast_settings', [ $this, 'handleYoastSettings' ] );
 		add_action( 'admin_notices', [ $this, 'conflictNotice' ] );
 		add_filter( 'plugin_action_links_' . HEIRLOOM_SEO_BASENAME, [ $this, 'actionLinks' ] );
 		add_filter( 'plugin_row_meta', [ $this, 'rowMeta' ], 10, 2 );
@@ -120,7 +124,7 @@ final class SettingsPage implements ModuleInterface {
 			'manage_options',
 			self::PAGE,
 			[ $this, 'renderPage' ],
-			'data:image/svg+xml;base64,' . base64_encode( '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path fill="#a7aaad" d="M53 11C26 13 13 27 11 53c26-2 40-15 42-42z"/></svg>' ),
+			Brand::menuIcon(),
 			80
 		);
 	}
@@ -153,13 +157,26 @@ final class SettingsPage implements ModuleInterface {
 				'action'  => Ajax::ACTION,
 				'nonce'   => wp_create_nonce( Ajax::ACTION ),
 				'i18n'    => [
-					'scan'      => __( 'Scan for importable data', 'heirloom-seo' ),
-					'scanning'  => __( 'Scanning…', 'heirloom-seo' ),
-					'none'      => __( 'No importable data found from supported plugins.', 'heirloom-seo' ),
-					'posts'     => __( 'posts', 'heirloom-seo' ),
-					'import'    => __( 'Import', 'heirloom-seo' ),
-					'overwrite' => __( 'Overwrite existing Heirloom values', 'heirloom-seo' ),
-					'doneMsg'   => __( 'Done — imported %d posts.', 'heirloom-seo' ),
+					'scan'       => __( 'Scan for importable data', 'heirloom-seo' ),
+					'scanning'   => __( 'Scanning…', 'heirloom-seo' ),
+					'none'       => __( 'No importable data found from supported plugins.', 'heirloom-seo' ),
+					'posts'      => __( 'posts', 'heirloom-seo' ),
+					'import'     => __( 'Import', 'heirloom-seo' ),
+					'overwrite'  => __( 'Overwrite existing Heirloom values', 'heirloom-seo' ),
+					'doneMsg'    => __( 'Done — imported %d posts.', 'heirloom-seo' ),
+					/* translators: %d: number of posts. */
+					'failedMsg'  => __( 'The database refused a value for %d posts (an emoji on an older database table is the usual cause); fix the value in the old plugin and import again.', 'heirloom-seo' ),
+					/* translators: 1: posts checked, 2: posts in all, 3: posts imported. */
+					'progress'   => __( '%1$d / %2$d posts checked, %3$d imported', 'heirloom-seo' ),
+					'retrying'   => __( 'The server didn’t answer; trying again…', 'heirloom-seo' ),
+					/* translators: %d: a post ID. */
+					'stopped'    => __( 'Stopped after post %d: the server kept failing. Your place is saved.', 'heirloom-seo' ),
+					'notStarted' => __( 'The import couldn’t start: the server kept failing.', 'heirloom-seo' ),
+					/* translators: 1: a post ID, 2: posts checked so far. */
+					'stoppedAt'  => __( 'An import stopped after post %1$d (%2$d posts checked).', 'heirloom-seo' ),
+					'resume'     => __( 'Resume', 'heirloom-seo' ),
+					'startOver'  => __( 'Start over', 'heirloom-seo' ),
+					'scanFailed' => __( 'The scan failed. Reload the page and try again.', 'heirloom-seo' ),
 				],
 			]
 		);
@@ -214,17 +231,7 @@ final class SettingsPage implements ModuleInterface {
 		];
 		?>
 		<div class="wrap hseo-settings">
-			<div class="hseo-header">
-				<div class="hseo-brand">
-					<span class="hseo-mark" aria-hidden="true"><svg viewBox="0 0 64 64" width="26" height="26" fill="currentColor" aria-hidden="true"><path d="M53 11C26 13 13 27 11 53c26-2 40-15 42-42z"/></svg></span>
-					<div class="hseo-brand-text">
-						<h1><?php esc_html_e( 'Heirloom SEO', 'heirloom-seo' ); ?></h1>
-						<p class="hseo-tagline"><?php esc_html_e( 'Lean, fast SEO essentials — by Orchard Grove Media', 'heirloom-seo' ); ?></p>
-					</div>
-				</div>
-				<span class="hseo-version">v<?php echo esc_html( HEIRLOOM_SEO_VERSION ); ?></span>
-			</div>
-			<hr class="wp-header-end" />
+			<?php Brand::header( __( 'Settings', 'heirloom-seo' ), __( 'Lean, fast SEO essentials — by Orchard Grove Media', 'heirloom-seo' ) ); ?>
 
 			<?php $this->maybeNotice(); ?>
 
@@ -360,6 +367,7 @@ final class SettingsPage implements ModuleInterface {
 			case 'titles':
 				$this->help( __( 'Variables: %title% %sitename% %tagline% %sep% %term_title% %author% %archive_title% %search% %category% %page% %pagination% %excerpt% (%page% is the page number; %pagination% is "– Page 2 of 5" from page 2 on)', 'heirloom-seo' ) );
 				$this->inputRow( __( 'Front page', 'heirloom-seo' ), 'titles.front' );
+				$this->textareaRow( __( 'Front page description', 'heirloom-seo' ), 'titles.front_desc', __( 'The meta description for the front page when it lists your latest posts, or a static front page with no SEO description of its own. Empty: the site’s tagline (or the page’s excerpt). Variables work here too.', 'heirloom-seo' ), 2 );
 				$this->inputRow( __( 'Posts page', 'heirloom-seo' ), 'titles.home' );
 				$this->inputRow( __( 'Posts', 'heirloom-seo' ), 'titles.post' );
 				$this->inputRow( __( 'Pages', 'heirloom-seo' ), 'titles.page' );
@@ -485,9 +493,18 @@ final class SettingsPage implements ModuleInterface {
 				] );
 				$this->checkboxRow( __( 'RSS attribution', 'heirloom-seo' ), 'feed.rss_attribution', __( 'Append an attribution line to feed items', 'heirloom-seo' ) );
 				$this->textareaRow( __( 'RSS attribution text', 'heirloom-seo' ), 'feed.rss_text', __( 'Variables: %post_link% %site_link%', 'heirloom-seo' ), 2 );
-				$this->checkboxRow( __( 'Breadcrumbs', 'heirloom-seo' ), 'breadcrumbs.enabled', __( 'Enable the breadcrumbs shortcode & template tag', 'heirloom-seo' ) );
-				$this->inputRow( __( 'Breadcrumb home label', 'heirloom-seo' ), 'breadcrumbs.home_label', 'text', 'Home' );
-				$this->inputRow( __( 'Breadcrumb separator', 'heirloom-seo' ), 'breadcrumbs.separator', 'text', '&raquo;' );
+				$this->help( __( 'Breadcrumbs', 'heirloom-seo' ) );
+				$this->checkboxRow( __( 'Breadcrumbs', 'heirloom-seo' ), 'breadcrumbs.enabled', __( 'Enable the breadcrumbs shortcodes: [heirloom_breadcrumbs], and Yoast’s [wpseo_breadcrumb] in old posts', 'heirloom-seo' ) );
+				$this->checkboxRow( __( 'Theme’s Yoast breadcrumbs', 'heirloom-seo' ), 'breadcrumbs.theme_call', __( 'Print the trail where the theme calls yoast_breadcrumb(), as Yoast SEO did with its breadcrumbs turned on', 'heirloom-seo' ) );
+				$this->inputRow( __( 'Breadcrumb home label', 'heirloom-seo' ), 'breadcrumbs.home_label', 'text', 'Home', __( 'Empty: no link to the home page.', 'heirloom-seo' ) );
+				$this->inputRow( __( 'Breadcrumb separator', 'heirloom-seo' ), 'breadcrumbs.separator', 'text', '&raquo;', __( 'Text or HTML, such as an icon.', 'heirloom-seo' ) );
+				$this->inputRow( __( 'Breadcrumb prefix', 'heirloom-seo' ), 'breadcrumbs.prefix', 'text', '', __( 'Before the trail, e.g. “You are here:”.', 'heirloom-seo' ) );
+				$this->checkboxRow( __( 'Category in post trails', 'heirloom-seo' ), 'breadcrumbs.post_category', __( 'Show the post’s primary category between Home and the post', 'heirloom-seo' ) );
+				$this->checkboxRow( __( 'Blog page in post trails', 'heirloom-seo' ), 'breadcrumbs.blog_page', __( 'With a static front page, show the posts page after Home', 'heirloom-seo' ) );
+				$this->checkboxRow( __( 'Bold last crumb', 'heirloom-seo' ), 'breadcrumbs.bold_last', __( 'Bold the current page at the end of the trail', 'heirloom-seo' ) );
+				$this->inputRow( __( 'Archive prefix', 'heirloom-seo' ), 'breadcrumbs.archive_prefix', 'text', '', __( 'Before the name or date on author and date archives, e.g. “Archives for”. Empty: the name, or the archive’s title.', 'heirloom-seo' ) );
+				$this->inputRow( __( 'Search prefix', 'heirloom-seo' ), 'breadcrumbs.search_prefix', 'text', '', __( 'Before the search terms, e.g. “You searched for”. Empty: Search results for “…”.', 'heirloom-seo' ) );
+				$this->inputRow( __( '404 page crumb', 'heirloom-seo' ), 'breadcrumbs.notfound_label', 'text', __( 'Page not found', 'heirloom-seo' ) );
 				$this->help( __( 'Head cleanup', 'heirloom-seo' ) );
 				$this->checkboxRow( __( 'Generator tag', 'heirloom-seo' ), 'cleanup.remove_generator', __( 'Remove the WordPress generator meta', 'heirloom-seo' ) );
 				$this->checkboxRow( __( 'WLW manifest', 'heirloom-seo' ), 'cleanup.remove_wlwmanifest', __( 'Remove wlwmanifest link', 'heirloom-seo' ) );
@@ -546,6 +563,7 @@ final class SettingsPage implements ModuleInterface {
 			<p><button type="button" class="button" id="hseo-migrate-scan"><?php esc_html_e( 'Scan for importable data', 'heirloom-seo' ); ?></button></p>
 			<div id="hseo-migrate-results"></div>
 		</div>
+		<?php $this->renderYoastSettings(); ?>
 
 		<hr />
 		<h2><?php esc_html_e( 'Settings export / import', 'heirloom-seo' ); ?></h2>
@@ -564,6 +582,73 @@ final class SettingsPage implements ModuleInterface {
 			</form>
 		</p>
 		<p class="description"><?php esc_html_e( 'Export excludes site-specific secrets (IndexNow key, verification codes). Import merges over current settings.', 'heirloom-seo' ); ?></p>
+		<?php
+	}
+
+	/**
+	 * "Carry over Yoast SEO settings" (0.7.32): what Yoast has that differs from
+	 * Heirloom's settings still at their defaults, one box per group. Shown while
+	 * Yoast's settings are in the database. Verification codes start ticked (they
+	 * only fill empty fields and change nothing visitors see); the RSS line and
+	 * the title formats change every feed item or title, so the admin opts in.
+	 */
+	private function renderYoastSettings(): void {
+		if ( ! is_array( get_option( 'wpseo_titles' ) ) && ! is_array( get_option( 'wpseo' ) ) ) {
+			return;
+		}
+		$pending  = Yoast::pending();
+		$warnings = Yoast::carryOverReport( array_merge( [], ...array_values( $pending ) ), true )['warnings'];
+		$headings = [
+			'verification' => __( 'Site verification codes', 'heirloom-seo' ),
+			'feed'         => __( 'RSS attribution line', 'heirloom-seo' ),
+			'titles'       => __( 'Title formats, separator and home page description', 'heirloom-seo' ),
+			'robots'       => __( 'Noindex for author, date and tag archives', 'heirloom-seo' ),
+			'social'       => __( 'Default share image and X username', 'heirloom-seo' ),
+			'identity'     => __( 'Site identity (structured data)', 'heirloom-seo' ),
+			'breadcrumbs'  => __( 'Breadcrumbs', 'heirloom-seo' ),
+		];
+		?>
+		<hr />
+		<h2 id="hseo-yoast-settings"><?php esc_html_e( 'Carry over Yoast SEO settings', 'heirloom-seo' ); ?></h2>
+		<?php if ( ! $pending ) : ?>
+			<p class="description"><?php esc_html_e( 'Nothing to carry over: Heirloom SEO’s settings already match Yoast’s, or were edited here.', 'heirloom-seo' ); ?></p>
+		<?php else : ?>
+		<p class="description"><?php esc_html_e( 'Yoast’s site-wide settings that differ from Heirloom SEO’s. Only settings still at Heirloom SEO’s defaults are listed, and an empty verification field is only filled: anything you’ve edited here stays.', 'heirloom-seo' ); ?></p>
+		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+			<?php wp_nonce_field( 'heirloom_seo_yoast_settings' ); ?>
+			<input type="hidden" name="action" value="heirloom_seo_yoast_settings" />
+			<?php foreach ( $pending as $group => $paths ) : ?>
+				<p>
+					<label>
+						<input type="checkbox" name="hseo_groups[]" value="<?php echo esc_attr( $group ); ?>" <?php checked( 'verification' === $group ); ?> />
+						<strong><?php echo esc_html( $headings[ $group ] ?? $group ); ?></strong>
+					</label>
+					<?php foreach ( Yoast::carryOverReport( $paths, true )['notes'] as $note ) : ?>
+						<br /><span class="description"><?php echo esc_html( $note ); ?></span>
+					<?php endforeach; ?>
+				</p>
+				<?php $changes = 'titles' === $group ? Yoast::titleChanges( $paths ) : Yoast::settingChanges( $paths ); ?>
+				<?php if ( $changes ) : ?>
+					<table class="widefat striped" style="max-width:60em;margin:0 0 1em 1.8em">
+						<thead><tr><th><?php esc_html_e( 'Setting', 'heirloom-seo' ); ?></th><th><?php esc_html_e( 'Now', 'heirloom-seo' ); ?></th><th><?php esc_html_e( 'From Yoast', 'heirloom-seo' ); ?></th></tr></thead>
+						<tbody>
+						<?php foreach ( $changes as $change ) : ?>
+							<tr><td><?php echo esc_html( $change['label'] ); ?></td>
+							<?php foreach ( [ $change['from'], $change['to'] ] as $value ) : ?>
+								<td><?php echo '' === $value ? '<em>' . esc_html__( '(empty)', 'heirloom-seo' ) . '</em>' : '<code>' . esc_html( $value ) . '</code>'; ?></td>
+							<?php endforeach; ?>
+							</tr>
+						<?php endforeach; ?>
+						</tbody>
+					</table>
+				<?php endif; ?>
+			<?php endforeach; ?>
+			<?php submit_button( __( 'Carry over ticked settings', 'heirloom-seo' ), 'secondary', 'submit', false ); ?>
+		</form>
+		<?php endif; ?>
+		<?php foreach ( $warnings as $warning ) : ?>
+			<p class="description" style="color:#996800"><?php echo esc_html( $warning ); ?></p>
+		<?php endforeach; ?>
 		<?php
 	}
 
@@ -634,6 +719,17 @@ final class SettingsPage implements ModuleInterface {
 		} elseif ( self::changed( $before, $after, self::NEWS_SETTINGS ) ) {
 			FileCache::markStale( 'news', 'index' );
 		}
+		// Noindexed tag and author archives aren't listed (0.7.32): the index
+		// and those pages follow the Robots tab. A page no longer listed answers
+		// 404 when next requested.
+		if ( ! $purge ) {
+			if ( self::changed( $before, $after, [ 'robots.noindex_tag' ] ) ) {
+				FileCache::markStale( 'index', ...FileCache::keys( 'sub_tax_post_tag_' ) );
+			}
+			if ( self::changed( $before, $after, [ 'robots.noindex_author' ] ) ) {
+				FileCache::markStale( 'index', ...FileCache::keys( 'sub_author_' ) );
+			}
+		}
 		if ( ! $purge && self::changed( $before, $after, [ 'ai' ] ) ) {
 			LlmsTxt::forgetCachedBody();
 		}
@@ -693,15 +789,16 @@ final class SettingsPage implements ModuleInterface {
 	private function fieldSchema(): array {
 		return [
 			'general.separator'              => 'text',
-			'titles.front'                   => 'text',
-			'titles.home'                    => 'text',
-			'titles.post'                    => 'text',
-			'titles.page'                    => 'text',
-			'titles.term'                    => 'text',
-			'titles.author'                  => 'text',
-			'titles.archive'                 => 'text',
-			'titles.search'                  => 'text',
-			'titles.notfound'                => 'text',
+			'titles.front'                   => 'template',
+			'titles.home'                    => 'template',
+			'titles.post'                    => 'template',
+			'titles.page'                    => 'template',
+			'titles.term'                    => 'template',
+			'titles.author'                  => 'template',
+			'titles.archive'                 => 'template',
+			'titles.search'                  => 'template',
+			'titles.notfound'                => 'template',
+			'titles.front_desc'              => 'template',
 			'social.default_image'           => 'url',
 			'social.twitter_site'            => 'text',
 			'social.facebook_app'            => 'text',
@@ -753,7 +850,15 @@ final class SettingsPage implements ModuleInterface {
 			'feed.rss_text'                  => 'kses',
 			'breadcrumbs.enabled'            => 'bool',
 			'breadcrumbs.home_label'         => 'text',
-			'breadcrumbs.separator'          => 'text',
+			'breadcrumbs.separator'          => 'kses', // HTML, e.g. an icon, as Yoast allowed (0.7.36); render() keeps it to wp_kses_post().
+			'breadcrumbs.theme_call'         => 'bool',
+			'breadcrumbs.prefix'             => 'kses',
+			'breadcrumbs.post_category'      => 'bool',
+			'breadcrumbs.blog_page'          => 'bool',
+			'breadcrumbs.bold_last'          => 'bool',
+			'breadcrumbs.archive_prefix'     => 'text',
+			'breadcrumbs.search_prefix'      => 'text',
+			'breadcrumbs.notfound_label'     => 'text',
 			'ai.llms_enabled'                => 'bool',
 			'ai.llms_mode'                   => 'enum:auto,manual',
 			'ai.llms_intro'                  => 'textarea',
@@ -792,6 +897,7 @@ final class SettingsPage implements ModuleInterface {
 			return self::slugList( $raw );
 		}
 		return match ( $type ) {
+			'template' => Text::template( $raw ), // Keeps %category%: see Text::template().
 			'textarea' => sanitize_textarea_field( (string) $raw ),
 			'url'      => esc_url_raw( (string) $raw ),
 			'kses'     => wp_kses_post( (string) $raw ),
@@ -873,10 +979,27 @@ final class SettingsPage implements ModuleInterface {
 		$this->redirectTools( 'imported' );
 	}
 
-	private function redirectTools( string $notice ): void {
+	public function handleYoastSettings(): void {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( '-1' );
+		}
+		check_admin_referer( 'heirloom_seo_yoast_settings' );
+
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- each value is sanitize_key()ed and matched against Yoast::GROUPS.
+		$picked = isset( $_POST['hseo_groups'] ) && is_array( $_POST['hseo_groups'] ) ? array_map( 'sanitize_key', wp_unslash( $_POST['hseo_groups'] ) ) : [];
+		$groups = array_values( array_intersect( Yoast::GROUPS, $picked ) );
+		if ( ! $groups ) {
+			$this->redirectTools( 'yoast_none' );
+		}
+		$changed = Yoast::carryOverSettings( false, $groups );
+		$this->redirectTools( 'yoast', [ 'hseo_count' => count( $changed ) ] );
+	}
+
+	/** @param array<string,int|string> $extra More query args for the notice. */
+	private function redirectTools( string $notice, array $extra = [] ): void {
 		wp_safe_redirect(
 			add_query_arg(
-				[ 'page' => self::PAGE, 'tab' => 'tools', 'hseo_notice' => $notice ],
+				[ 'page' => self::PAGE, 'tab' => 'tools', 'hseo_notice' => $notice ] + $extra,
 				admin_url( 'admin.php' )
 			)
 		);
@@ -894,10 +1017,18 @@ final class SettingsPage implements ModuleInterface {
 			echo '<div class="notice notice-error is-dismissible"><p>' . esc_html__( 'Could not import settings — the file was not valid JSON.', 'heirloom-seo' ) . '</p></div>';
 			return;
 		}
+		if ( 'yoast_none' === $notice ) {
+			echo '<div class="notice notice-warning is-dismissible"><p>' . esc_html__( 'Nothing was carried over: tick at least one group of Yoast settings.', 'heirloom-seo' ) . '</p></div>';
+			return;
+		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display-only.
+		$count   = isset( $_GET['hseo_count'] ) ? absint( $_GET['hseo_count'] ) : 0;
 		$message = match ( $notice ) {
 			'flushed'  => __( 'Sitemap cache cleared.', 'heirloom-seo' ),
 			'key'      => __( 'IndexNow key regenerated.', 'heirloom-seo' ),
 			'imported' => __( 'Settings imported.', 'heirloom-seo' ),
+			/* translators: %d: number of settings. */
+			'yoast'    => $count ? sprintf( _n( 'Carried over %d setting from Yoast SEO.', 'Carried over %d settings from Yoast SEO.', $count, 'heirloom-seo' ), $count ) : __( 'Nothing needed carrying over: those settings already match Yoast’s, or were edited here.', 'heirloom-seo' ),
 			default    => '',
 		};
 		if ( '' !== $message ) {

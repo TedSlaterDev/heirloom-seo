@@ -41,14 +41,14 @@ final class Aioseo implements SourceInterface {
 		return (int) $wpdb->get_var( "SELECT COUNT(*) FROM `$table`" );
 	}
 
-	public function postIds( int $offset, int $limit ): array {
+	public function postIdsAfter( int $after_id, int $limit ): array {
 		if ( ! $this->tableExists() ) {
 			return [];
 		}
 		global $wpdb;
 		$table = $this->table();
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
-		$ids = $wpdb->get_col( $wpdb->prepare( "SELECT post_id FROM `$table` ORDER BY post_id ASC LIMIT %d OFFSET %d", $limit, $offset ) );
+		$ids = $wpdb->get_col( $wpdb->prepare( "SELECT post_id FROM `$table` WHERE post_id > %d ORDER BY post_id ASC LIMIT %d", $after_id, $limit ) );
 		return array_map( 'intval', $ids );
 	}
 

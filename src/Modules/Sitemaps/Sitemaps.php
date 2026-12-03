@@ -7,6 +7,9 @@ use OrchardGrove\HeirloomSeo\ModuleInterface;
 use OrchardGrove\HeirloomSeo\Modules\Authors\Authors;
 use OrchardGrove\HeirloomSeo\Settings\Options;
 use OrchardGrove\HeirloomSeo\Support\FileCache;
+use OrchardGrove\HeirloomSeo\Support\PrimaryCategory;
+use OrchardGrove\HeirloomSeo\Support\Routes;
+use OrchardGrove\HeirloomSeo\Support\TermMeta;
 use OrchardGrove\HeirloomSeo\Support\Visibility;
 use WP_Post;
 use WP_Query;
@@ -121,6 +124,7 @@ final class Sitemaps implements ModuleInterface {
 		add_filter( 'wp_sitemaps_enabled', '__return_false' );
 		add_action( 'init', [ $this, 'addRewriteRules' ] );
 		add_filter( 'query_vars', [ $this, 'queryVars' ] );
+		add_filter( 'request', [ $this, 'routeVars' ] );
 		add_filter( 'posts_pre_query', [ $this, 'skipMainQuery' ], 10, 2 );
 		add_action( 'template_redirect', [ $this, 'maybeServe' ], 0 );
 
@@ -133,6 +137,9 @@ final class Sitemaps implements ModuleInterface {
 		add_action( 'delete_post_meta', [ $this, 'onPostMetaDeleting' ], 10, 3 );
 		foreach ( [ 'created_term', 'edited_term', 'delete_term' ] as $hook ) {
 			add_action( $hook, [ $this, 'onTermChanged' ], 10, 3 );
+		}
+		foreach ( [ 'added_term_meta', 'updated_term_meta', 'deleted_term_meta' ] as $hook ) {
+			add_action( $hook, [ $this, 'onTermMetaChanged' ], 10, 3 );
 		}
 		add_action( 'edit_terms', [ $this, 'rememberTerm' ], 10, 2 );
 		foreach ( [ 'edited_term', 'delete_term' ] as $hook ) {
@@ -165,6 +172,17 @@ final class Sitemaps implements ModuleInterface {
 		$vars[] = 'heirloom_sm_type';
 		$vars[] = 'heirloom_sm_page';
 		return $vars;
+	}
+
+	/**
+	 * Hooked to `request`: the sitemap query vars count only as a sitemap
+	 * rewrite rule set them, never from the query string (see Routes).
+	 *
+	 * @param array<string,mixed> $query_vars
+	 * @return array<string,mixed>
+	 */
+	public function routeVars( array $query_vars ): array {
+		return Routes::fromRewriteOnly( $query_vars, [ 'heirloom_sitemap', 'heirloom_sm_type', 'heirloom_sm_page' ] );
 	}
 
 	/**
@@ -231,6 +249,20 @@ final class Sitemaps implements ModuleInterface {
 		// the moment the setting is unticked. (The XSL stylesheet lists no URLs and
 		// is left alone.)
 		if ( Visibility::discouraged() ) {
+			return [ 'status' => 404, 'body' => '', 'max_age' => 0 ];
+		}
+		// "Enable /news-sitemap.xml" unticked: the index already left it out, and
+		// the URL itself answers 404 (0.7.33; it used to be built and served).
+		if ( 'news' === $which && ! $this->options->bool( 'sitemaps.news_enabled' ) ) {
+			FileCache::forget( 'news' );
+			return [ 'status' => 404, 'body' => '', 'max_age' => 60 ];
+		}
+
+		// A post type or taxonomy the sitemaps no longer list (a setting left it
+		// out, or it isn't viewable): its pages answer 404 at once, instead of
+		// a cached copy that stays fresh for up to a day (0.7.37).
+		if ( 'sub' === $which && ! $this->lists( $type ) ) {
+			FileCache::forget( $key );
 			return [ 'status' => 404, 'body' => '', 'max_age' => 0 ];
 		}
 
@@ -587,6 +619,20 @@ final class Sitemaps implements ModuleInterface {
 		return $list;
 	}
 
+	/**
+	 * Whether a post type's or taxonomy's pages belong to a type the sitemaps
+	 * list. Needs no count; other providers are checked when their page is built.
+	 */
+	private function lists( string $type ): bool {
+		if ( str_starts_with( $type, 'pt_' ) ) {
+			return in_array( substr( $type, 3 ), $this->postTypes(), true );
+		}
+		if ( str_starts_with( $type, 'tax_' ) ) {
+			return in_array( substr( $type, 4 ), $this->taxonomies(), true );
+		}
+		return true;
+	}
+
 	/** Page count for one provider — only that provider's count is computed. */
 	private function pagesFor( string $type ): int {
 		$per = $this->perPage();
@@ -602,7 +648,11 @@ final class Sitemaps implements ModuleInterface {
 			return in_array( $taxonomy, $this->taxonomies(), true ) ? (int) ceil( $this->termCount( $taxonomy ) / $per ) : 0;
 		}
 		if ( 'author' === $type ) {
-			return $this->options->bool( 'sitemaps.authors' ) ? (int) ceil( $this->authorCount() / $per ) : 0;
+			// Not while author archives print noindex (Robots tab): a sitemap
+			// listing them is "Submitted URL marked noindex" in Search Console.
+			return $this->options->bool( 'sitemaps.authors' ) && ! $this->options->bool( 'robots.noindex_author' )
+				? (int) ceil( $this->authorCount() / $per )
+				: 0;
 		}
 		return 0;
 	}
@@ -899,6 +949,7 @@ final class Sitemaps implements ModuleInterface {
 					'number'     => $per,
 					'offset'     => ( $page - 1 ) * $per,
 					'orderby'    => 'id',
+					'meta_query' => self::noindexTermExclusion(), // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- termmeta is small; the same filter as termCount().
 				]
 			),
 			static fn() => wp_cache_set_terms_last_changed()
@@ -987,6 +1038,48 @@ final class Sitemaps implements ModuleInterface {
 		return $this->renderNews( $items );
 	}
 
+	/**
+	 * For SEO Health (0.7.34): whether the News rule selects anything at all
+	 * (a News category or tag that exists, or every post), and how many posts
+	 * from the last 48 hours the News sitemap lists now (up to 1,000, before
+	 * per-post noindex). `missing`: the chosen News category or tag slugs that
+	 * no longer exist (renamed or deleted since). When none of the chosen ones
+	 * exists the rule selects nothing, though its tax query isn't empty.
+	 *
+	 * @return array{rule:bool,recent:int,missing:string[]}
+	 */
+	public function newsHealth(): array {
+		$missing = [];
+		$found   = false;
+		if ( 'all' !== $this->options->str( 'schema.news_scope', 'term' ) ) {
+			foreach ( [ 'category' => 'schema.news_category', 'post_tag' => 'schema.news_tag' ] as $taxonomy => $setting ) {
+				$slug = $this->options->str( $setting );
+				if ( '' === $slug ) {
+					continue;
+				}
+				if ( is_object( get_term_by( 'slug', $slug, $taxonomy ) ) ) {
+					$found = true;
+				} else {
+					$missing[] = $slug;
+				}
+			}
+		}
+		$news = $found || ! $missing ? $this->newsQueryArgs() : [];
+		if ( ! $news ) {
+			return [ 'rule' => false, 'recent' => 0, 'missing' => $missing ];
+		}
+		$query = new WP_Query(
+			[
+				'post_type'      => 'post',
+				'post_status'    => 'publish',
+				'posts_per_page' => 1000,
+				'fields'         => 'ids',
+				'no_found_rows'  => true,
+			] + $news
+		);
+		return [ 'rule' => true, 'recent' => count( $query->posts ), 'missing' => $missing ];
+	}
+
 	private function hasRecentNews(): bool {
 		$news = $this->newsQueryArgs();
 		if ( ! $news ) {
@@ -1040,8 +1133,10 @@ final class Sitemaps implements ModuleInterface {
 	 * What the News sitemap (and the index's "is there recent news" check)
 	 * selects: posts from the last 48 hours — every post, or those in the News
 	 * category or tag — minus the excluded categories (with their
-	 * subcategories), tags and authors. Empty when the News rule names a term
-	 * that doesn't exist.
+	 * subcategories), tags and authors. Empty when no News category or tag is
+	 * chosen and none is named after the fallback term. (A chosen slug isn't
+	 * looked up here: one that no longer exists matches no posts; newsHealth()
+	 * reports it.)
 	 *
 	 * @return array<string,mixed> WP_Query args: date_query, maybe tax_query and author__not_in.
 	 */
@@ -1261,8 +1356,18 @@ XSL;
 	/** @return string[] */
 	private function taxonomies(): array {
 		$configured = $this->options->arr( 'sitemaps.taxonomies' );
-		$all        = get_taxonomies( [ 'public' => true ], 'names' );
+		// Viewable ones only, as in core's own sitemaps and postTypes() above
+		// (0.7.37). A plugin can register a taxonomy as public with no archive
+		// pages (GenerateBlocks Pro's pattern collections): its term URLs
+		// redirect, and a redirect listed in a sitemap is a Search Console error.
+		$all = array_filter( get_taxonomies( [ 'public' => true ], 'names' ), 'is_taxonomy_viewable' );
 		unset( $all['post_format'] );
+
+		// Tag archives print noindex while the Robots tab says so: not listed then
+		// (Search Console reports a listed noindex page as an error).
+		if ( $this->options->bool( 'robots.noindex_tag' ) ) {
+			unset( $all['post_tag'] );
+		}
 
 		$taxes = array_values( $all );
 		if ( $configured ) {
@@ -1289,8 +1394,34 @@ XSL;
 	}
 
 	private function termCount( string $taxonomy ): int {
-		$count = $this->checked( static fn() => wp_count_terms( [ 'taxonomy' => $taxonomy, 'hide_empty' => true ] ), static fn() => wp_cache_set_terms_last_changed() );
+		$count = $this->checked(
+			static fn() => wp_count_terms(
+				[
+					'taxonomy'   => $taxonomy,
+					'hide_empty' => true,
+					'meta_query' => self::noindexTermExclusion(), // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- see termEntries().
+				]
+			),
+			static fn() => wp_cache_set_terms_last_changed()
+		);
 		return is_wp_error( $count ) ? 0 : (int) $count;
+	}
+
+	/**
+	 * Leaves out a category or tag whose own box says noindex (0.7.34): its
+	 * archive prints noindex, and Search Console reports a listed noindex page
+	 * as an error. The flag is stored only when set, so a missing row means
+	 * indexable.
+	 *
+	 * @return array<int|string,mixed>
+	 */
+	private static function noindexTermExclusion(): array {
+		return [
+			[
+				'key'     => TermMeta::NOINDEX,
+				'compare' => 'NOT EXISTS',
+			],
+		];
 	}
 
 	private function authorCount(): int {
@@ -1533,6 +1664,9 @@ XSL;
 
 	/** @param mixed $meta_key */
 	private function watchesMeta( $meta_key ): bool {
+		if ( PrimaryCategory::META === $meta_key ) {
+			return self::inPermalinks( 'category' ); // Only then is it in the post's URL.
+		}
 		if ( ! in_array( $meta_key, self::WATCHED_META, true ) ) {
 			return false;
 		}
@@ -1553,6 +1687,25 @@ XSL;
 		} elseif ( '' !== $taxonomy && in_array( $taxonomy, $this->taxonomies(), true ) ) {
 			$this->staleTax[ $taxonomy ] = true;
 			$this->scheduleFlush();
+		}
+	}
+
+	/**
+	 * Hooked to added / updated / deleted_term_meta: a term's noindex flag
+	 * decides whether its sitemap lists it, and the Yoast import sets it with
+	 * no edited_term.
+	 *
+	 * @param mixed $meta_id   Unused.
+	 * @param mixed $object_id Term ID.
+	 * @param mixed $meta_key
+	 */
+	public function onTermMetaChanged( $meta_id, $object_id, $meta_key = '' ): void {
+		if ( TermMeta::NOINDEX !== $meta_key ) {
+			return;
+		}
+		$term = get_term( (int) $object_id );
+		if ( $term instanceof \WP_Term ) {
+			$this->onTermChanged( $term->term_id, 0, $term->taxonomy );
 		}
 	}
 

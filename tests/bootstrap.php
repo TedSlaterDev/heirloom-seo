@@ -18,6 +18,9 @@ if ( ! defined( 'HEIRLOOM_SEO_VERSION' ) ) {
 if ( ! defined( 'HEIRLOOM_SEO_BASENAME' ) ) {
 	define( 'HEIRLOOM_SEO_BASENAME', 'heirloom-seo/heirloom-seo.php' );
 }
+if ( ! defined( 'HEIRLOOM_SEO_URL' ) ) {
+	define( 'HEIRLOOM_SEO_URL', 'https://example.com/wp-content/plugins/heirloom-seo/' );
+}
 if ( ! defined( 'MINUTE_IN_SECONDS' ) ) {
 	define( 'MINUTE_IN_SECONDS', 60 );
 }
@@ -49,6 +52,25 @@ if ( ! class_exists( 'WP_Post' ) ) {
 		public string $post_name     = '';
 		public int $post_author    = 0;
 		public int $post_parent    = 0;
+
+		/** @param array<string,mixed> $props */
+		public function __construct( array $props = [] ) {
+			foreach ( $props as $key => $value ) {
+				$this->$key = $value;
+			}
+		}
+	}
+}
+
+// Minimal WP_Term.
+if ( ! class_exists( 'WP_Term' ) ) {
+	// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound
+	class WP_Term {
+		public int $term_id      = 0;
+		public string $name      = '';
+		public string $slug      = '';
+		public string $taxonomy  = 'category';
+		public int $parent       = 0;
 
 		/** @param array<string,mixed> $props */
 		public function __construct( array $props = [] ) {

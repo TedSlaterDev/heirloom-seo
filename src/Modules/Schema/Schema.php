@@ -10,6 +10,7 @@ use OrchardGrove\HeirloomSeo\Modules\Breadcrumbs\Breadcrumbs;
 use OrchardGrove\HeirloomSeo\PageType;
 use OrchardGrove\HeirloomSeo\Settings\Options;
 use OrchardGrove\HeirloomSeo\Support\Images;
+use OrchardGrove\HeirloomSeo\Support\PrimaryCategory;
 use OrchardGrove\HeirloomSeo\Support\Url;
 use WP_Post;
 
@@ -569,9 +570,9 @@ final class Schema implements ModuleInterface {
 		return wp_strip_all_tags( get_the_archive_title() );
 	}
 
+	/** articleSection: the picked or carried-over primary category, else the first. */
 	private function primaryCategoryName( WP_Post $post ): string {
-		$terms = get_the_terms( $post, 'category' );
-		return ( is_array( $terms ) && isset( $terms[0] ) ) ? $terms[0]->name : '';
+		return PrimaryCategory::name( $post );
 	}
 
 	private function wordCount( WP_Post $post ): int {

@@ -3,6 +3,8 @@ declare( strict_types=1 );
 
 namespace OrchardGrove\HeirloomSeo\Audit;
 
+use OrchardGrove\HeirloomSeo\Migration\Yoast;
+use OrchardGrove\HeirloomSeo\Modules\Sitemaps\Sitemaps;
 use OrchardGrove\HeirloomSeo\Settings\Options;
 use OrchardGrove\HeirloomSeo\Support\FileCache;
 use OrchardGrove\HeirloomSeo\Support\Visibility;
@@ -67,7 +69,87 @@ final class Audit {
 			}
 		}
 
+		// Yoast printed these on the home page; a search console verified by the
+		// meta tag re-checks, finds none and eventually drops the site (0.7.32).
+		$codes = Yoast::carryOverSettings( true, [ 'verification' ] );
+		if ( $codes ) {
+			$names = [
+				'verification.google'    => 'Google',
+				'verification.bing'      => 'Bing',
+				'verification.pinterest' => 'Pinterest',
+				'verification.baidu'     => 'Baidu',
+			];
+			$out[] = [
+				'status' => 'warn',
+				'label'  => __( 'Site verification', 'heirloom-seo' ),
+				'detail' => sprintf(
+					/* translators: %s: search engines, e.g. "Google, Bing". */
+					__( 'Yoast SEO has site verification codes for %s that Heirloom SEO isn’t printing. A search console verified by its meta tag can drop the site’s verified ownership. Carry them over under Tools → Carry over Yoast SEO settings.', 'heirloom-seo' ),
+					implode( ', ', array_intersect_key( $names, array_flip( $codes ) ) )
+				),
+			];
+		}
+
+		// Archive noindex settings Yoast had and Heirloom doesn't (0.7.34): the
+		// archives' search visibility changed when Yoast was replaced.
+		// A warning until the Robots tab has been saved: keeping Heirloom's
+		// default is a choice too, and one a stored default can't tell apart.
+		$robots = Yoast::carryOverSettings( true, [ 'robots' ] );
+		if ( $robots ) {
+			$saved = is_array( $this->options->raw()['robots'] ?? null );
+			$names = [
+				'robots.noindex_author' => __( 'author archives', 'heirloom-seo' ),
+				'robots.noindex_date'   => __( 'date archives', 'heirloom-seo' ),
+				'robots.noindex_tag'    => __( 'tag archives', 'heirloom-seo' ),
+			];
+			$out[] = [
+				'status' => $saved ? 'info' : 'warn',
+				'label'  => __( 'Archive indexing', 'heirloom-seo' ),
+				'detail' => sprintf(
+					/* translators: %s: archive types, e.g. "author archives, tag archives". */
+					__( 'Yoast SEO’s noindex settings for %s differ from Heirloom SEO’s, so search engines now see those archives differently than under Yoast. Review them under Tools → Carry over Yoast SEO settings.', 'heirloom-seo' ),
+					implode( ', ', array_intersect_key( $names, array_flip( $robots ) ) )
+				),
+			];
+		}
+
+		if ( $this->options->bool( 'sitemaps.enabled' ) && ! $discouraged ) {
+			$out = array_merge( $out, $this->sitemapChecks() );
+		}
+
 		$out[] = [ 'status' => 'ok', 'label' => __( 'AI export safety', 'heirloom-seo' ), 'detail' => __( 'Password-protected and noindex posts are excluded from AI exports.', 'heirloom-seo' ) ];
+
+		return $out;
+	}
+
+	/**
+	 * Sitemap health (0.7.34): whether built copies can be saved, pages
+	 * waiting to rebuild, and whether the Google News sitemap lists anything.
+	 *
+	 * @return array<int,array{status:string,label:string,detail:string}>
+	 */
+	public function sitemapChecks(): array {
+		$out = [];
+
+		$out[] = FileCache::writable()
+			? [ 'status' => 'ok', 'label' => __( 'Sitemap cache', 'heirloom-seo' ), 'detail' => __( 'Built sitemap pages are saved and served from the uploads folder.', 'heirloom-seo' ) ]
+			: [ 'status' => 'error', 'label' => __( 'Sitemap cache', 'heirloom-seo' ), 'detail' => sprintf( /* translators: %s: folder path. */ __( 'WordPress can’t write to %s, so no built sitemap page is saved: each request builds it again (slow on a big site, and search engines get “being generated” while the build slots are busy). Make the folder writable by the web server.', 'heirloom-seo' ), FileCache::dir() ) ];
+
+		$stale = count( FileCache::staleKeys( 'sub_' ) ) + count( FileCache::staleKeys( 'index' ) );
+		if ( $stale > 0 ) {
+			$out[] = [ 'status' => 'info', 'label' => __( 'Sitemap pages to rebuild', 'heirloom-seo' ), 'detail' => sprintf( /* translators: %d: number of sitemap pages. */ _n( '%d sitemap page changed and rebuilds when it’s next requested (search engines get the previous copy until then).', '%d sitemap pages changed and rebuild when they’re next requested (search engines get the previous copy until then).', $stale, 'heirloom-seo' ), $stale ) ];
+		}
+
+		if ( $this->options->bool( 'sitemaps.news_enabled' ) ) {
+			$news = ( new Sitemaps( $this->options ) )->newsHealth();
+			if ( ! $news['rule'] && $news['missing'] ) {
+				$out[] = [ 'status' => 'warn', 'label' => __( 'Google News sitemap', 'heirloom-seo' ), 'detail' => sprintf( /* translators: %s: category or tag slugs. */ __( 'The News sitemap\'s rule names a category or tag that no longer exists (%s), renamed or deleted since, so /news-sitemap.xml lists nothing. Pick one on the Sitemaps tab (News category, News tag), or turn Google News off.', 'heirloom-seo' ), implode( ', ', $news['missing'] ) ) ];
+			} elseif ( ! $news['rule'] ) {
+				$out[] = [ 'status' => 'warn', 'label' => __( 'Google News sitemap', 'heirloom-seo' ), 'detail' => __( 'The News sitemap is on, but no category or tag matches its rule (Sitemaps tab: News category, News tag or Fallback term name), so /news-sitemap.xml lists nothing. Pick the category or tag there, or turn Google News off.', 'heirloom-seo' ) ];
+			} else {
+				$out[] = [ 'status' => $news['recent'] > 0 ? 'ok' : 'info', 'label' => __( 'Google News sitemap', 'heirloom-seo' ), 'detail' => sprintf( /* translators: %d: number of posts. */ _n( '%d post from the last 48 hours is in /news-sitemap.xml.', '%d posts from the last 48 hours are in /news-sitemap.xml.', $news['recent'], 'heirloom-seo' ), $news['recent'] ) ];
+			}
+		}
 
 		return $out;
 	}
