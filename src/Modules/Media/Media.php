@@ -39,6 +39,36 @@ final class Media implements ModuleInterface {
 		if ( $this->options->bool( 'social.upscale_crops' ) ) {
 			add_filter( 'image_resize_dimensions', [ $this, 'upscaleCrop' ], 10, 6 );
 		}
+		if ( $this->options->bool( 'media.fill_alt' ) ) {
+			add_filter( 'wp_content_img_tag', [ $this, 'fillAlt' ], 10, 3 );
+		}
+	}
+
+	/**
+	 * A picture in a post keeps the alt text it had when it was added, usually
+	 * none, whatever the Media Library says later. Where it has none, print the
+	 * library's (0.7.46). Core has nearly always loaded the picture's meta by
+	 * now, for its size and srcset, so this adds no query.
+	 *
+	 * @param mixed $tag           The full <img> tag.
+	 * @param mixed $context       Unused.
+	 * @param mixed $attachment_id 0 for a picture that isn't in the library.
+	 */
+	public function fillAlt( $tag, $context = '', $attachment_id = 0 ): string {
+		$tag = (string) $tag;
+		if ( (int) $attachment_id <= 0
+			|| preg_match( '~\salt\s*=\s*(?:"\s*[^"\s]|\'\s*[^\'\s]|[^\s"\'>])~i', $tag )
+			|| preg_match( '~\s(?:role\s*=\s*["\']?(?:presentation|none)|aria-hidden\s*=\s*["\']?true)~i', $tag ) ) {
+			return $tag; // Has its own, or is marked as decoration.
+		}
+		$alt = trim( wp_strip_all_tags( (string) get_post_meta( (int) $attachment_id, '_wp_attachment_image_alt', true ) ) );
+		if ( '' === $alt ) {
+			return $tag;
+		}
+		$tag = (string) preg_replace( '~\salt(?:\s*=\s*(?:"\s*"|\'\s*\'))?(?=[\s/>])~i', '', $tag );
+		// Not at a fixed place: another plugin may have wrapped it in <picture> by now.
+		$at = stripos( $tag, '<img' );
+		return false === $at ? $tag : substr_replace( $tag, ' alt="' . esc_attr( $alt ) . '"', $at + 4, 0 );
 	}
 
 	public function registerSizes(): void {

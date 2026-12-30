@@ -48,6 +48,17 @@ delete_option( 'heirloom_seo_import_state' );
 global $wpdb;
 $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s", $wpdb->esc_like( '_transient_hseo_u2i_' ) . '%', $wpdb->esc_like( '_transient_timeout_hseo_u2i_' ) . '%' ) ); // phpcs:ignore WordPress.DB
 
+// The AI tools' API keys (0.7.46) are credentials: they go with the plugin
+// either way, and so do the tools' own settings, model lists, unsaved drafts
+// and running notes. What the owner approved stays in their posts.
+foreach ( [ 'heirloom_seo_ai', 'heirloom_seo_ai_models', 'heirloom_seo_ai_log', 'heirloom_seo_ai_merges' ] as $heirloom_seo_name ) {
+	delete_option( $heirloom_seo_name );
+}
+$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( 'heirloom_seo_ai_spent_' ) . '%' ) ); // phpcs:ignore WordPress.DB
+foreach ( [ $wpdb->postmeta, $wpdb->termmeta ] as $heirloom_seo_table ) {
+	$wpdb->query( $wpdb->prepare( "DELETE FROM {$heirloom_seo_table} WHERE meta_key LIKE %s OR meta_key LIKE %s", $wpdb->esc_like( '_heirloom_seo_ai_draft_' ) . '%', $wpdb->esc_like( '_heirloom_seo_ai_passed_' ) . '%' ) ); // phpcs:ignore WordPress.DB
+}
+
 if ( ! is_array( $heirloom_seo_option ) || empty( $heirloom_seo_option['advanced']['delete_data_on_uninstall'] ) ) {
 	return;
 }

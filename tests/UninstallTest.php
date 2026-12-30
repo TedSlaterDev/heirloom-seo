@@ -4,12 +4,24 @@ declare( strict_types=1 );
 namespace OrchardGrove\HeirloomSeo\Tests;
 
 use Brain\Monkey\Functions;
+use OrchardGrove\HeirloomSeo\Assistant\Drafts;
+use OrchardGrove\HeirloomSeo\Assistant\Merges;
+use OrchardGrove\HeirloomSeo\Assistant\Models;
+use OrchardGrove\HeirloomSeo\Assistant\Settings;
+use OrchardGrove\HeirloomSeo\Assistant\Spend;
 
 /**
  * uninstall.php runs with the plugin unloaded, so it is executed as a script
  * against a $wpdb double that records its queries.
  */
 final class UninstallTest extends TestCase {
+
+	/** The AI tools' spending counts, unsaved drafts and passed-over marks (0.7.46). */
+	private const AI_PURGES = [
+		"DELETE FROM wp_options WHERE option_name LIKE 'heirloom\\_seo\\_ai\\_spent\\_%'",
+		"DELETE FROM wp_postmeta WHERE meta_key LIKE '\\_heirloom\\_seo\\_ai\\_draft\\_%' OR meta_key LIKE '\\_heirloom\\_seo\\_ai\\_passed\\_%'",
+		"DELETE FROM wp_termmeta WHERE meta_key LIKE '\\_heirloom\\_seo\\_ai\\_draft\\_%' OR meta_key LIKE '\\_heirloom\\_seo\\_ai\\_passed\\_%'",
+	];
 
 	/** @var object{options:string,postmeta:string,queries:string[]} */
 	private object $wpdb;
@@ -45,7 +57,29 @@ final class UninstallTest extends TestCase {
 
 		$this->uninstall();
 
-		$this->assertSame( [ $this->transientPurge() ], $this->wpdb->queries );
+		$this->assertSame( [ $this->transientPurge(), ...self::AI_PURGES ], $this->wpdb->queries );
+	}
+
+	public function testApiKeysGoEvenWhenTheOwnerKeepsTheirSettings(): void {
+		$deleted = [];
+		Functions\when( 'delete_option' )->alias(
+			static function ( $name ) use ( &$deleted ) {
+				$deleted[] = $name;
+				return true;
+			}
+		);
+		$this->store['heirloom_seo'] = [ 'advanced' => [ 'delete_data_on_uninstall' => false ] ];
+
+		$this->uninstall();
+
+		foreach ( [ Settings::OPTION, Models::OPTION, Drafts::LOG, Merges::OPTION ] as $option ) {
+			$this->assertContains( $option, $deleted );
+		}
+		$this->assertNotContains( 'heirloom_seo', $deleted );
+		$this->assertStringContainsString( str_replace( '_', '\\_', Spend::PREFIX ), $this->wpdb->queries[1] );
+		foreach ( [ Drafts::draftKey( '' ), Drafts::passedKey( '' ) ] as $key ) {
+			$this->assertStringContainsString( str_replace( '_', '\\_', $key ) . '%', $this->wpdb->queries[2] );
+		}
 	}
 
 	public function testClearsThemAlongsideTheDataWhenOptedIn(): void {
@@ -57,11 +91,12 @@ final class UninstallTest extends TestCase {
 		$this->uninstall();
 
 		$this->assertSame( $this->transientPurge(), $this->wpdb->queries[0] ?? null );
-		$this->assertStringStartsWith( 'DELETE FROM wp_postmeta', $this->wpdb->queries[1] ?? '' );
+		$this->assertSame( self::AI_PURGES, array_slice( $this->wpdb->queries, 1, 3 ) );
+		$this->assertStringStartsWith( 'DELETE FROM wp_postmeta', $this->wpdb->queries[4] ?? '' );
 		// Categories' and tags' own SEO fields (0.7.34).
-		$this->assertStringStartsWith( 'DELETE FROM wp_termmeta', $this->wpdb->queries[2] ?? '' );
-		$this->assertStringContainsString( '\\_heirloom\\_seo\\_%', $this->wpdb->queries[2] ?? '' );
-		$this->assertCount( 3, $this->wpdb->queries );
+		$this->assertStringStartsWith( 'DELETE FROM wp_termmeta', $this->wpdb->queries[5] ?? '' );
+		$this->assertStringContainsString( '\\_heirloom\\_seo\\_%', $this->wpdb->queries[5] ?? '' );
+		$this->assertCount( 6, $this->wpdb->queries );
 	}
 
 	public function testRemovesOnlyStaticFilesAtThisSitesOwnPaths(): void {

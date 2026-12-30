@@ -11,6 +11,7 @@ use OrchardGrove\HeirloomSeo\Settings\Options;
 use OrchardGrove\HeirloomSeo\Support\Images;
 use OrchardGrove\HeirloomSeo\Support\PrimaryCategory;
 use OrchardGrove\HeirloomSeo\Support\TermMeta;
+use OrchardGrove\HeirloomSeo\Support\Text;
 use OrchardGrove\HeirloomSeo\Support\Url;
 use WP_Post;
 use WP_Post_Type;
@@ -198,7 +199,7 @@ final class Meta implements ModuleInterface {
 			'%category%'      => $post ? $this->primaryCategoryName( $post ) : '',
 			'%page%'          => $context->isPaged() ? (string) $context->pageNumber() : '',
 			'%pagination%'    => $this->pagination( $context, $sep ),
-			'%excerpt%'       => $post ? wp_strip_all_tags( get_the_excerpt( $post ) ) : '',
+			'%excerpt%'       => $post && str_contains( $template, '%excerpt%' ) ? Text::fromPost( $post ) : '',
 		];
 		if ( str_contains( $template, '%%' ) ) {
 			// Yoast's date variables, left in a post's own title or description by
@@ -274,13 +275,13 @@ final class Meta implements ModuleInterface {
 			} elseif ( '' !== $front ) {
 				$raw = $this->fillVars( $front, $context );
 			} else {
-				$raw = get_the_excerpt( $post );
+				$raw = Text::fromPost( $post );
 			}
 		} elseif ( $term = $context->term() ) {
 			$override = TermMeta::description( $term );
-			$raw      = '' !== $override ? $this->fillVars( $override, $context ) : term_description( $term );
+			$raw      = '' !== $override ? $this->fillVars( $override, $context ) : Text::plain( (string) term_description( $term ) );
 		} elseif ( PageType::Author === $context->type() && ( $user = $context->user() ) ) {
-			$raw = get_the_author_meta( 'description', $user->ID );
+			$raw = Text::plain( (string) get_the_author_meta( 'description', $user->ID ) );
 		} elseif ( '' !== $front ) {
 			$raw = $this->fillVars( $front, $context );
 		} elseif ( $this->isSiteRoot( $context ) ) {

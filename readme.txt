@@ -4,7 +4,7 @@ Tags: seo, schema, sitemap, opengraph, indexnow
 Requires at least: 6.0
 Tested up to: 6.8
 Requires PHP: 8.1
-Stable tag: 0.7.40
+Stable tag: 0.7.46
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
  
@@ -22,13 +22,14 @@ the markup in the `<head>`. Built for PHP 8.1+ with no build step.
 * Title and meta-description templates per content type (separate Posts and Pages), with per-post overrides
 * Open Graph and Twitter (X) cards, with smart image fallbacks and per-network sizing (Facebook 1200×630, X 1600×900)
 * Self-referencing canonical URLs on every page type, plus a filter so syndicated content can point to its source
-* Robots controls (per-post and per-archive noindex, `max-image-preview`, …) and a virtual robots.txt
+* Robots controls (per-post and per-archive noindex, `max-image-preview`, …) and a virtual robots.txt, with an option to keep bots away from uploaded files
 * A connected schema.org `@graph` — WebSite, Organization/Person (address, sameAs, optional LocalBusiness), WebPage, Article/NewsArticle, BreadcrumbList, optional WooCommerce Product, and a per-post JSON-LD escape hatch
 * XML sitemap at `/sitemap.xml` (replaces core's; image entries, file-cached) plus a Google News sitemap at `/news-sitemap.xml`
 * IndexNow submission to Bing, Yandex, Seznam, and Naver on publish and update
 * A real `/llms.txt` for AI (curated, with hand-picked pages, served as a static file) and AI-crawler controls (block GPTBot, ClaudeBot, Google-Extended, …)
 * One-click, non-destructive migration from Yoast, Rank Math, All in One SEO, and The SEO Framework — plus WP-CLI
 * An SEO Health audit and JSON settings export/import — with breadcrumbs, attachment redirects, RSS attribution, and optional head cleanup
+* Optional AI tools, with your own Claude or ChatGPT API key: drafts of missing excerpts, image alt text and category descriptions, plus suggestions for category merges and internal links. Off until you add a key, and nothing is saved until you've reviewed it
 
 = Why Heirloom may outrun heavier SEO plugins =
 
@@ -87,7 +88,80 @@ disagrees with what Yoast had, and changes nothing. Add `--fix` to correct
 them after a confirmation, and `--exclude=<ids>` to skip posts you've changed
 on purpose since the import.
 
+= What do the AI tools do, and what do they cost? =
+
+They write drafts of what your site is missing: excerpts, image alt text and
+category descriptions. They can also suggest categories to merge and, if you
+turn it on, links between your posts. They don't write articles or score your
+SEO. Each draft waits on the Heirloom SEO → AI Tools screen until you save,
+edit or skip it, and the Saved tab can undo a save.
+
+You need an API key from Anthropic (Claude), OpenAI (ChatGPT) or both, and you
+pay the provider directly. The Setup tab recommends a model for each job, shows
+its price and estimates the cost of a run. Without a key, the tools do nothing.
+
+= Where is my API key kept? =
+
+In your site's database, apart from Heirloom's other settings, so a settings
+export never contains it. The Setup screen shows only its last four characters.
+To keep it out of the database, define `HEIRLOOM_SEO_ANTHROPIC_API_KEY` or
+`HEIRLOOM_SEO_OPENAI_API_KEY` in wp-config.php instead. Deleting the plugin
+always deletes a saved key.
+
+== External services ==
+
+**Claude, by Anthropic, and ChatGPT, by OpenAI.** Used only by the optional AI
+tools, only with an API key you've added, and only when an administrator saves a
+key, refreshes the model list or starts a job on the AI Tools screen. A job goes
+to the provider whose model you picked for it, at api.anthropic.com or
+api.openai.com. What is sent, besides your key and any notes for the writer you
+typed in Setup:
+
+* Excerpts: the post's title and text
+* Image alt text: a copy of the picture, at most 1,024 pixels wide or high, with its file name, title, caption and the headline of its post
+* Category descriptions: the category's name and its latest headlines
+* Category merges: the names, post counts and parents of your categories
+* Internal links: the post's title and text, and the headlines and dates of related posts
+
+Posts that are password-protected, hidden from search engines or left out of
+your AI exports are never sent. Anthropic's [terms](https://www.anthropic.com/legal/commercial-terms)
+and [privacy policy](https://www.anthropic.com/legal/privacy); OpenAI's
+[terms](https://openai.com/policies/services-agreement/) and
+[privacy policy](https://openai.com/policies/privacy-policy/).
+
+**IndexNow.** While IndexNow is on, the address of a post you publish or update
+goes to api.indexnow.org with your site's IndexNow key, and from there to the
+search engines that take part. See [indexnow.org](https://www.indexnow.org/).
+
 == Changelog ==
+
+= 0.7.46 =
+* New: AI Tools, a screen under Heirloom SEO that works with your own Claude or ChatGPT API key. It drafts excerpts for posts without one, alt text for images without any, and descriptions for categories without one. You review each draft, change it if you like, and save or skip it. Nothing is saved before that, and the Saved tab can undo it. Without a key the tools do nothing.
+* New: the same screen can read your list of categories and suggest which ones could be merged, with the reason. It only suggests; it never merges or deletes a category.
+* New: internal links, off until you turn it on in Setup. For a post that links to none of your others, it finds related posts and suggests words already in the text to link. You choose which links to add.
+* New: pick a model for each job, with a recommended one marked. Setup shows each model's price and an estimate for the job, and you can refresh the list when Anthropic or OpenAI releases a new model.
+* New: "Pictures in posts", on the Advanced tab. Where a picture in a post has no alt text, your pages show the one from the Media Library. WordPress doesn't do that by itself: a picture already in a post keeps the alt text it had when it was added. Off by default.
+* New: "Small categories", on the Robots tab. Set a number, and categories with fewer posts than that get a noindex and leave the sitemap until they have enough. Off by default.
+* New: SEO Health warns when your site's other address (www, or without www) doesn't redirect to the real one, when the front page's title starts with "Home", and when the sitemap lists test pages, payment pages or almost empty pages.
+* Fixed: for a post without an excerpt, the meta description could start with the label of a share or "follow us" button that another plugin adds to posts, or show the shortcode of a plugin you've removed. Descriptions now come from the post's own text. The same goes for the share text, the schema and llms.txt. Clear your page cache to update pages that are already cached.
+* Fixed: an author's bio appeared in the schema with its HTML, such as link tags. It's plain text now.
+
+= 0.7.45 =
+* Fixed: the settings screen now says "Settings saved." after you save. Your changes were always saved, but nothing on the screen said so.
+
+= 0.7.44 =
+* New: "Keep bots away from images and other uploaded files", on the Robots tab. One box adds rules to robots.txt that shut out Google's image crawler and ask every other bot to stay out of your uploads folder, including bots that have rules of their own in the file. Facebook, X, LinkedIn, Slack and other link previews can still load your share images, and stylesheets and scripts in that folder stay open so Google sees your pages as visitors do. While the box is ticked, your sitemaps don't list images. Off by default, because it has a cost: Google can't show your pictures, or a site icon you uploaded, in Search, Images or Discover. To let one more bot in, add a group for it with `Allow: /wp-content/uploads/` under "robots.txt additions".
+
+= 0.7.43 =
+* Changed: a new look. The Settings and SEO Health screens and the admin menu show Heirloom's new logo, an heirloom tomato whose ribs are a pair of curly braces, like the ones around the schema data Heirloom writes for search engines. The screens' colors match it: deep green buttons, red accents, warm paper. Nothing changes on your site's pages, which still load no Heirloom CSS or JavaScript.
+
+= 0.7.42 =
+* New: the AI tab now shows a warning above the AI crawler boxes when a physical robots.txt file sits in your site root, because the web server sends that file and the boxes have no effect. Until now only the Robots tab warned about it, and the AI tab had one line of small print.
+* Changed: the warning on both tabs now says to open /robots.txt right after removing such a file. Some servers answer "Not Found" for it instead of asking WordPress, and crawlers then see no rules at all.
+
+= 0.7.41 =
+* Fixed: /llms.txt showed the site name and tagline with HTML codes in them, such as "won&#039;t" for "won't" and "&amp;" for "&", because WordPress stores both that way. They are decoded now, in the file at the site root and at /llms.txt/. A summary typed into the llms.txt settings is decoded too. After the update the file is rewritten by itself, on the first visit to wp-admin or soon after by WP-Cron.
+* Fixed: the schema.org JSON-LD had the same codes in the site name and tagline, and also in post titles ("&#8217;" for an apostrophe), category names, author names and breadcrumbs. Heirloom now decodes every string it writes there, once. A post's own custom JSON-LD is left exactly as written. "<" and ">" in the JSON-LD are now written as \u003C and \u003E, which every JSON reader treats the same. Clear your page cache to update pages that are already cached.
 
 = 0.7.40 =
 * Fixed: a post whose featured image was deleted from the Media Library, or whose featured image ID points at something that isn't an image (as imported posts can), printed no og:image at all, and the first picture in the content and the default share image weren't used either. Such an ID is now passed over, and the next image in line is shared. The same goes for a deleted Social image on a post, and for a deleted default share image, which now gives way to the site icon.

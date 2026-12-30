@@ -11,6 +11,7 @@ use OrchardGrove\HeirloomSeo\PageType;
 use OrchardGrove\HeirloomSeo\Settings\Options;
 use OrchardGrove\HeirloomSeo\Support\Images;
 use OrchardGrove\HeirloomSeo\Support\PrimaryCategory;
+use OrchardGrove\HeirloomSeo\Support\Text;
 use OrchardGrove\HeirloomSeo\Support\Url;
 use WP_Post;
 
@@ -54,8 +55,11 @@ final class Schema implements ModuleInterface {
 		];
 
 		// Escaped slashes (no JSON_UNESCAPED_SLASHES) prevent a "</script>"
-		// breakout from any string value.
-		$json = wp_json_encode( $payload, JSON_UNESCAPED_UNICODE );
+		// breakout from any string value. JSON_HEX_TAG writes "<" and ">" as
+		// \u003C and \u003E: since 0.7.41 strings are decoded, and a name typed as
+		// "&lt;!--&lt;script&gt;" would otherwise put "<!--<script>" in the
+		// script element, which makes the browser read past its closing tag.
+		$json = wp_json_encode( $payload, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG );
 		echo "\n" . '<script type="application/ld+json">' . $json . '</script>' . "\n"; // phpcs:ignore WordPress.Security.EscapeOutput
 	}
 
@@ -106,11 +110,32 @@ final class Schema implements ModuleInterface {
 			}
 		}
 
-		$nodes = array_values( $graph );
+		// WordPress hands these strings over HTML-escaped: the site name and
+		// tagline are stored that way, titles come back texturized (&#8217;),
+		// term and display names keep &amp;. JSON-LD is plain text, so decode
+		// them once (0.7.41). The per-post custom JSON-LD below is the author's
+		// own text and is left as written.
+		$nodes = self::decodeStrings( array_values( $graph ) );
 		foreach ( $this->customNodes( $context ) as $node ) {
 			$nodes[] = $node;
 		}
 		return $nodes;
+	}
+
+	/**
+	 * Every string in $value with its HTML entities decoded, once.
+	 *
+	 * @param mixed $value
+	 * @return mixed
+	 */
+	private static function decodeStrings( $value ) {
+		if ( is_string( $value ) ) {
+			return html_entity_decode( $value, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		}
+		if ( is_array( $value ) ) {
+			return array_map( static fn( $item ) => self::decodeStrings( $item ), $value );
+		}
+		return $value;
 	}
 
 	/** @return array<string,mixed>|null WooCommerce Product node (opt-in, Woo only). */
@@ -477,7 +502,7 @@ final class Schema implements ModuleInterface {
 			$data['keywords'] = array_values( wp_list_pluck( $tags, 'name' ) );
 		}
 
-		$excerpt = wp_strip_all_tags( get_the_excerpt( $post ) );
+		$excerpt = Text::fromPost( $post );
 		if ( '' !== $excerpt ) {
 			$data['description'] = $excerpt;
 		}
@@ -500,7 +525,8 @@ final class Schema implements ModuleInterface {
 		];
 
 		$description = get_the_author_meta( 'description', $uid );
-		if ( is_string( $description ) && '' !== $description ) {
+		$description = is_string( $description ) ? Text::plain( $description ) : ''; // A bio may hold HTML (links, usually).
+		if ( '' !== $description ) {
 			$data['description'] = $description;
 		}
 

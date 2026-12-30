@@ -7,6 +7,7 @@ use OrchardGrove\HeirloomSeo\ModuleInterface;
 use OrchardGrove\HeirloomSeo\Settings\Options;
 use OrchardGrove\HeirloomSeo\Support\FileCache;
 use OrchardGrove\HeirloomSeo\Support\Routes;
+use OrchardGrove\HeirloomSeo\Support\Text;
 use OrchardGrove\HeirloomSeo\Support\Visibility;
 use WP_Post;
 
@@ -133,14 +134,14 @@ final class LlmsTxt implements ModuleInterface {
 			}
 		}
 
-		$md = '# ' . self::oneLine( get_bloginfo( 'name' ) ) . "\n\n";
+		$md = '# ' . self::plainLine( get_bloginfo( 'name' ) ) . "\n\n";
 
 		$intro = $this->options->str( 'ai.llms_intro' );
 		if ( '' === $intro ) {
 			$intro = get_bloginfo( 'description' );
 		}
 		if ( '' !== $intro ) {
-			$md .= '> ' . self::oneLine( $intro ) . "\n\n";
+			$md .= '> ' . self::plainLine( $intro ) . "\n\n";
 		}
 
 		$pages = $this->llmsPages();
@@ -197,12 +198,12 @@ final class LlmsTxt implements ModuleInterface {
 
 	/**
 	 * A concise, clean description: the hand-written excerpt when present, else a
-	 * trimmed slice of the content. Built from the raw post (not get_the_excerpt)
-	 * so theme/plugin filters can't inject chrome like "Read more" or print links.
+	 * trimmed slice of the content. Built from the raw post (Text::fromPost(), not
+	 * get_the_excerpt) so theme/plugin filters can't inject chrome like "Read more"
+	 * or print links.
 	 */
 	private function excerpt( WP_Post $post ): string {
-		$raw = has_excerpt( $post ) ? $post->post_excerpt : (string) $post->post_content;
-		$raw = self::oneLine( self::decode( wp_strip_all_tags( strip_shortcodes( $raw ) ) ) );
+		$raw = self::oneLine( self::decode( Text::fromPost( $post, 60 ) ) );
 		return '' === $raw ? '' : wp_trim_words( $raw, 40, '…' );
 	}
 
@@ -264,6 +265,16 @@ final class LlmsTxt implements ModuleInterface {
 
 	private static function oneLine( string $text ): string {
 		return trim( (string) preg_replace( '/\s+/', ' ', wp_strip_all_tags( $text ) ) );
+	}
+
+	/**
+	 * One line of plain text from a value WordPress stores HTML-escaped (the site
+	 * name and tagline come back as "won&#039;t", "&amp;"). Tags are stripped
+	 * before decoding, so a literal "<3" survives; whitespace is collapsed after,
+	 * so a decoded "&#10;" can't break the line (0.7.41).
+	 */
+	private static function plainLine( string $text ): string {
+		return trim( (string) preg_replace( '/\s+/', ' ', self::decode( self::oneLine( $text ) ) ) );
 	}
 
 	/** Turn HTML entities (&#8217;, &amp;, &hellip;, …) into real UTF-8 characters. */

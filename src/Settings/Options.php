@@ -70,15 +70,20 @@ final class Options {
 				'sameas'           => '',
 				'woo_product'      => false,
 			],
+			'media'        => [
+				'fill_alt' => false, // 0.7.46: pictures in posts without alt text show the Media Library's.
+			],
 			'robots'       => [
 				'noindex_author'    => false,
 				'noindex_date'      => true,
 				'noindex_search'    => true,
 				'noindex_tag'       => false,
 				'noindex_paginated' => false,
+				'small_categories'  => 0, // 0.7.46: noindex categories with fewer posts than this; 0 = off.
 				'max_snippet'       => -1,
 				'max_image_preview' => 'large',
 				'max_video_preview' => -1,
+				'block_uploads'     => false, // 0.7.44: robots.txt keeps bots out of the uploads folder.
 				'robots_txt'        => '',
 			],
 			'sitemaps'     => [

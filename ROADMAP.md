@@ -15,6 +15,7 @@
 **2. Directly SEO or social-sharing only.**
 - In: titles/meta, canonical, robots, sitemaps, schema, IndexNow, Open Graph / Twitter (X) cards, and the migration + diagnostics that serve them.
 - Out: everything else.
+- **AI tools (0.7.46, 2026-12-23)** pass both: they fill in what search results, link previews and image search read (excerpts, alt text, category descriptions), load only on their own admin screen, and do nothing without the owner's API key. Internal links is a deliberate exception to "link tools" below, off until turned on. Not planned: AI articles, scores, or saving without review. See SPEC §5.16.
 
 **Through-line:** of every feature below, **only schema enrichment touches the frontend at all** — and it must stay query-free. Everything else is admin, CLI, config, or an off-by-default toggle. The plugin's frontend cost does not grow.
 

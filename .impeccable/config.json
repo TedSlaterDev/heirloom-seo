@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "arial",
+        "createdAt": "2026-12-24T03:00:33.409Z",
+        "reason": "Agent: .hseo-serp is a preview of a Google search result, which Google sets in Arial"
+      }
+    ]
+  }
+}

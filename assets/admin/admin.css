@@ -70,11 +70,13 @@
 
 /* ---------- Settings page ---------- */
 /*
- * Brand colours (the Heirloom SEO kit, "Classic tomato"):
- *   olive  #30402A — buttons, active tab, focus rings, lettering (11.1:1 on white)
- *   tomato #CD462B — accents: active-tab underline, icons (4.7:1 on white)
- *   cream  #F7F2E4 — version pill, progress track, hover fills
- * Status colours (the SEO Health dots, the amber notice) stay WordPress's own.
+ * Brand colours (the Heirloom SEO kit, December 2026):
+ *   Ink    #172D27 — buttons, active tab, focus rings, lettering (14.6:1 on white)
+ *   Tomato #C33820 — accents: active-tab underline, icons (5.4:1 on white)
+ *   Paper  #F9F6ED — version pill, progress track, hover fills
+ * The kit's Tomato buttons stay on the website: here a red Save button would
+ * read as a delete. Status colours (the SEO Health dots, the amber notice)
+ * stay WordPress's own.
  */
 .hseo-settings {
 	max-width: 1120px;
@@ -99,7 +101,7 @@
 	font-size: 1.15rem;
 	font-weight: 600;
 	line-height: 1.3;
-	color: #30402A;
+	color: #172D27;
 }
 .hseo-logo {
 	display: block;
@@ -109,7 +111,7 @@
 }
 .hseo-screen {
 	padding-left: .9rem;
-	border-left: 2px solid #E4DCC6;
+	border-left: 2px solid #D0D1C4;
 }
 @media screen and (max-width: 480px) {
 	.hseo-screen {
@@ -125,40 +127,40 @@
 .hseo-version {
 	font-weight: 600;
 	font-size: .8rem;
-	color: #30402A;
-	background: #F7F2E4;
-	border: 1px solid #E4DCC6;
+	color: #172D27;
+	background: #F9F6ED;
+	border: 1px solid #D0D1C4;
 	border-radius: 999px;
 	padding: .2rem .7rem;
 }
 
-/* Buttons: olive primary, olive-outlined secondary. */
+/* Buttons: Ink primary, Ink-outlined secondary. */
 .hseo-settings .button-primary {
-	background: #30402A;
-	border-color: #263321;
+	background: #172D27;
+	border-color: #0F1F1A;
 	color: #fff;
 	box-shadow: none;
 	text-shadow: none;
 }
 .hseo-settings .button-primary:hover,
 .hseo-settings .button-primary:focus {
-	background: #263321;
-	border-color: #1B2417;
+	background: #0F1F1A;
+	border-color: #0A1512;
 	color: #fff;
 }
 .hseo-settings .button:not(.button-primary):not(.button-link):not(:disabled):not(.disabled) {
-	color: #30402A;
-	border-color: #30402A;
+	color: #172D27;
+	border-color: #172D27;
 	background: #fff;
 }
 .hseo-settings .button:not(.button-primary):not(.button-link):not(:disabled):not(.disabled):hover {
-	color: #263321;
-	border-color: #263321;
-	background: #F7F2E4;
+	color: #0F1F1A;
+	border-color: #0F1F1A;
+	background: #F9F6ED;
 }
 .hseo-settings .button:focus,
 .hseo-settings .button-primary:focus {
-	box-shadow: 0 0 0 1px #fff, 0 0 0 3px rgba(48, 64, 42, .55);
+	box-shadow: 0 0 0 1px #fff, 0 0 0 3px rgba(23, 45, 39, .55);
 	outline: 2px solid transparent;
 }
 
@@ -191,16 +193,16 @@
 	background: #f6f7f7;
 }
 .hseo-tab.is-active {
-	color: #30402A;
+	color: #172D27;
 	background: #fff;
-	border-bottom-color: #CD462B;
+	border-bottom-color: #C33820;
 }
 .hseo-tab.is-active .dashicons {
-	color: #CD462B;
+	color: #C33820;
 }
 .hseo-tab:focus {
 	outline: none;
-	box-shadow: 0 0 0 2px rgba(48, 64, 42, .45);
+	box-shadow: 0 0 0 2px rgba(23, 45, 39, .45);
 }
 
 /* Layout + cards */
@@ -257,8 +259,8 @@
 .hseo-card .form-table input:focus,
 .hseo-card .form-table textarea:focus,
 .hseo-card .form-table select:focus {
-	border-color: #30402A;
-	box-shadow: 0 0 0 1px #30402A;
+	border-color: #172D27;
+	box-shadow: 0 0 0 1px #172D27;
 }
 
 .hseo-inline-notice {
@@ -299,19 +301,19 @@
 	gap: .5rem;
 	padding: .4rem .5rem;
 	border-radius: 6px;
-	color: #30402A;
+	color: #172D27;
 	text-decoration: none;
 }
 .hseo-links a:hover {
-	color: #1B2417;
-	background: #F7F2E4;
+	color: #0A1512;
+	background: #F9F6ED;
 }
 .hseo-links a:focus {
-	box-shadow: 0 0 0 2px rgba(48, 64, 42, .55);
+	box-shadow: 0 0 0 2px rgba(23, 45, 39, .55);
 	outline: 2px solid transparent;
 }
 .hseo-links .dashicons {
-	color: #CD462B;
+	color: #C33820;
 }
 .hseo-aside-foot {
 	margin: 1rem 0 0;
@@ -377,8 +379,8 @@
 .hseo-migrate-bar {
 	height: 8px;
 	margin: .5rem 0 .25rem;
-	background: #F7F2E4;
-	box-shadow: inset 0 0 0 1px #E4DCC6;
+	background: #F9F6ED;
+	box-shadow: inset 0 0 0 1px #D0D1C4;
 	border-radius: 999px;
 	overflow: hidden;
 }
@@ -386,7 +388,7 @@
 	display: block;
 	height: 100%;
 	width: 0;
-	background: #30402A;
+	background: #172D27;
 	transition: width .2s ease;
 }
 .hseo-migrate-progress em {
@@ -433,4 +435,233 @@
 }
 .hseo-audit-info .hseo-audit-dot {
 	background: #72aee6;
+}
+
+/* ---------- AI Tools (0.7.46) ---------- */
+.hseo-settings [hidden] {
+	display: none !important; /* wp-admin's .button would show it. */
+}
+.hseo-main .hseo-card + .hseo-card {
+	margin-top: 1.25rem;
+}
+.hseo-h2 {
+	margin: 0 0 .5rem;
+	font-size: 1.05rem;
+	line-height: 1.4;
+	color: #172D27;
+}
+.hseo-ai > p,
+.hseo-ai-merge > p,
+.hseo-ai-setup .hseo-card > p,
+.hseo-ai-prices > p {
+	max-width: 46rem;
+}
+.hseo-tab-count {
+	padding: 0 .45rem;
+	border-radius: 999px;
+	background: #172D27;
+	color: #fff;
+	font-size: .75rem;
+	font-weight: 600;
+	line-height: 1.6;
+}
+.hseo-ai a:not(.button),
+.hseo-ai-setup a:not(.button),
+.hseo-ai-merge a:not(.button),
+.hseo-draft a,
+.hseo-card .button-link {
+	color: #172D27;
+}
+.hseo-ai-run {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: .5rem .6rem;
+	margin: .75rem 0;
+}
+.hseo-ai-run .spinner {
+	float: none;
+	margin: 0;
+}
+.hseo-ai-estimate,
+.hseo-ai-count-now {
+	color: #50575e;
+}
+.hseo-ai-progress {
+	max-width: 46rem;
+}
+.hseo-ai-status:empty,
+.hseo-ai-review-status:empty,
+.hseo-ai-merge-status:empty,
+.hseo-ai-trouble:empty,
+.hseo-draft-note:empty {
+	margin: 0;
+	padding: 0;
+}
+.hseo-ai-status.is-wrong,
+.hseo-ai-merge-status.is-wrong,
+.hseo-draft-note.is-wrong {
+	padding: .4rem .7rem;
+	border: 1px solid #d63638;
+	border-radius: 6px;
+	background: #fcf0f1;
+	color: #1d2327;
+}
+.hseo-ai-trouble {
+	max-height: 12rem;
+	margin: .5rem 0 .75rem;
+	padding-left: 1.1rem;
+	overflow: auto;
+	list-style: disc;
+	color: #50575e;
+}
+.hseo-ai-review-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: .5rem 1rem;
+	margin-bottom: .75rem;
+}
+.hseo-ai-review-head h2 {
+	margin: 0;
+}
+.hseo-ai-review-head h2:focus {
+	outline: none;
+	box-shadow: none;
+}
+.hseo-ai-review-head > div,
+.hseo-draft-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	align-content: flex-start;
+	gap: .25rem .85rem;
+}
+.hseo-ai-waiting {
+	color: #50575e;
+	font-weight: 400;
+}
+.hseo-drafts,
+.hseo-merges {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.hseo-draft {
+	display: grid;
+	grid-template-columns: minmax(11rem, 17rem) minmax(0, 1fr) 8.5rem;
+	gap: .5rem 1.25rem;
+	margin: 0;
+	padding: 1rem 0;
+	border-top: 1px solid #f0f0f1;
+}
+.hseo-draft.is-done .hseo-draft-body textarea {
+	background: #f6f7f7;
+}
+.hseo-draft-head,
+.hseo-merge-names {
+	overflow-wrap: anywhere;
+}
+.hseo-draft-thumb {
+	display: block;
+	width: auto;
+	max-width: 100%;
+	height: auto;
+	max-height: 9rem;
+	margin: 0 0 .5rem;
+	border-radius: 6px;
+}
+.hseo-draft-meta {
+	display: block;
+	margin-top: .15rem;
+	color: #646970;
+	font-size: .85rem;
+}
+.hseo-draft-body textarea {
+	width: 100%;
+	border-radius: 6px;
+}
+.hseo-draft-body textarea:focus {
+	border-color: #172D27;
+	box-shadow: 0 0 0 1px #172D27;
+}
+.hseo-draft-count {
+	color: #646970;
+	font-size: .85rem;
+}
+.hseo-draft-link + .hseo-draft-link {
+	margin-top: .85rem;
+}
+.hseo-draft-link label {
+	display: flex;
+	gap: .35rem;
+}
+.hseo-draft-link input {
+	flex: 0 0 auto;
+	margin-top: .15rem;
+}
+.hseo-draft-link .hseo-draft-meta {
+	margin-left: 1.6rem;
+}
+.hseo-draft mark {
+	padding: 0 .15em;
+	border-radius: 3px;
+	background: #F6E3A8;
+	color: inherit;
+}
+.hseo-draft-note {
+	flex-basis: 100%;
+	font-size: .85rem;
+}
+.hseo-merge {
+	margin: 0;
+	padding: .75rem 0;
+	border-top: 1px solid #f0f0f1;
+}
+.hseo-merge-count,
+.hseo-merge-into {
+	color: #646970;
+}
+.hseo-merge .button-link {
+	margin-top: .25rem;
+}
+.hseo-ai-prices > summary {
+	padding: .4rem 0;
+	cursor: pointer;
+	font-weight: 600;
+}
+.hseo-ai-price-table {
+	margin-top: .75rem;
+	border-collapse: collapse;
+}
+.hseo-ai-price-table th,
+.hseo-ai-price-table td {
+	padding: .3rem 1rem .3rem 0;
+	text-align: left;
+	font-weight: 400;
+}
+.hseo-ai-price-table thead th {
+	font-weight: 600;
+}
+@media screen and (max-width: 782px) {
+	.hseo-card {
+		padding: 1rem;
+	}
+	.hseo-draft {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.hseo-ai-price-table td input {
+		width: 5rem;
+	}
+	.hseo-draft-link .hseo-draft-meta {
+		margin-left: 2.2rem; /* wp-admin's checkboxes are bigger here. */
+	}
+}
+@media screen and (max-width: 600px) {
+	/* The menus above say which model is recommended, too. */
+	.hseo-ai-price-table th:last-child,
+	.hseo-ai-price-table td:last-child {
+		display: none;
+	}
 }

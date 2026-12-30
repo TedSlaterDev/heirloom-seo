@@ -1,6 +1,7 @@
 # Files & folders kept OUT of the distributed plugin ZIP (dev-only / not needed at runtime).
 # Used by .github/workflows/release.yml. Patterns are rsync excludes (match by name at any level).
 .git
+.impeccable
 .github
 .gitignore
 .distignore

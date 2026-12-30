@@ -348,7 +348,7 @@ final class TermSeoTest extends TestCase {
 
 	public function testOtherPagesNeverUseIt(): void {
 		$this->is                       = 'is_singular';
-		$this->queried                  = new WP_Post( [ 'ID' => 3, 'post_title' => 'A post' ] );
+		$this->queried                  = new WP_Post( [ 'ID' => 3, 'post_title' => 'A post', 'post_excerpt' => 'The excerpt.' ] );
 		$this->store[ Options::OPTION ] = [ 'titles' => [ 'front_desc' => 'From the setting.' ] ];
 		self::assertSame( 'The excerpt.', ( new Meta( new Options() ) )->description( new Context() ) );
 

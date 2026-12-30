@@ -61,6 +61,7 @@ final class SitemapHealthTest extends TestCase {
 
 	/** @return array<string,array{status:string,label:string,detail:string}> by label */
 	private function rows(): array {
+		clearstatcache(); // chmod() through Patchwork's file wrapper leaves PHP's cached permissions stale.
 		$out = [];
 		foreach ( ( new Audit( new Options() ) )->sitemapChecks() as $row ) {
 			$out[ $row['label'] ] = $row;

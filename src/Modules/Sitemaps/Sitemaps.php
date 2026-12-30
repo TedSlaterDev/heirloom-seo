@@ -9,6 +9,7 @@ use OrchardGrove\HeirloomSeo\Settings\Options;
 use OrchardGrove\HeirloomSeo\Support\FileCache;
 use OrchardGrove\HeirloomSeo\Support\PrimaryCategory;
 use OrchardGrove\HeirloomSeo\Support\Routes;
+use OrchardGrove\HeirloomSeo\Support\SmallCategories;
 use OrchardGrove\HeirloomSeo\Support\TermMeta;
 use OrchardGrove\HeirloomSeo\Support\Visibility;
 use WP_Post;
@@ -109,6 +110,9 @@ final class Sitemaps implements ModuleInterface {
 	/** @var array<string,int> */
 	private array $countMemo = [];
 
+	/** @var int[]|null categories the Robots tab hides for having too few posts, once asked for. */
+	private ?array $smallCategories = null;
+
 	/** A read whose empty answer would be believed (IDs, counts, the news query) failed during the current build. */
 	private bool $readFailed = false;
 
@@ -140,6 +144,9 @@ final class Sitemaps implements ModuleInterface {
 		}
 		foreach ( [ 'added_term_meta', 'updated_term_meta', 'deleted_term_meta' ] as $hook ) {
 			add_action( $hook, [ $this, 'onTermMetaChanged' ], 10, 3 );
+		}
+		if ( SmallCategories::minimum( $this->options ) > 0 ) {
+			add_action( 'edited_term_taxonomy', [ $this, 'onTermCounted' ], 10, 2 );
 		}
 		add_action( 'edit_terms', [ $this, 'rememberTerm' ], 10, 2 );
 		foreach ( [ 'edited_term', 'delete_term' ] as $hook ) {
@@ -836,7 +843,7 @@ final class Sitemaps implements ModuleInterface {
 			return null;
 		}
 
-		$with_images = $this->options->bool( 'sitemaps.images' );
+		$with_images = $this->listsImages();
 
 		// Batch-load posts and meta (plus terms, when permalinks or an include
 		// filter use them), then the featured images, instead of a few queries
@@ -942,7 +949,7 @@ final class Sitemaps implements ModuleInterface {
 	private function termEntries( string $taxonomy, int $page ): array {
 		$per   = $this->perPage();
 		$terms = $this->checked(
-			static fn() => get_terms(
+			fn() => get_terms(
 				[
 					'taxonomy'   => $taxonomy,
 					'hide_empty' => true,
@@ -950,7 +957,7 @@ final class Sitemaps implements ModuleInterface {
 					'offset'     => ( $page - 1 ) * $per,
 					'orderby'    => 'id',
 					'meta_query' => self::noindexTermExclusion(), // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- termmeta is small; the same filter as termCount().
-				]
+				] + $this->smallCategoryExclusion( $taxonomy )
 			),
 			static fn() => wp_cache_set_terms_last_changed()
 		);
@@ -1208,7 +1215,7 @@ final class Sitemaps implements ModuleInterface {
 
 	/** @param array<int,array{loc:string,lastmod:string,images?:string[]}> $entries */
 	private function renderUrlset( array $entries ): string {
-		$with_images = $this->options->bool( 'sitemaps.images' );
+		$with_images = $this->listsImages();
 
 		$ns = 'xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"';
 		if ( $with_images ) {
@@ -1395,12 +1402,12 @@ XSL;
 
 	private function termCount( string $taxonomy ): int {
 		$count = $this->checked(
-			static fn() => wp_count_terms(
+			fn() => wp_count_terms(
 				[
 					'taxonomy'   => $taxonomy,
 					'hide_empty' => true,
 					'meta_query' => self::noindexTermExclusion(), // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- see termEntries().
-				]
+				] + $this->smallCategoryExclusion( $taxonomy )
 			),
 			static fn() => wp_cache_set_terms_last_changed()
 		);
@@ -1422,6 +1429,22 @@ XSL;
 				'compare' => 'NOT EXISTS',
 			],
 		];
+	}
+
+	/**
+	 * Leaves out categories the Robots tab hides for having too few posts
+	 * (0.7.46), for the same reason. Read once per build, so the pages and the
+	 * count that pages them agree.
+	 *
+	 * @return array{exclude?:int[]}
+	 */
+	private function smallCategoryExclusion( string $taxonomy ): array {
+		$minimum = SmallCategories::minimum( $this->options );
+		if ( 'category' !== $taxonomy || $minimum < 1 ) {
+			return [];
+		}
+		$this->smallCategories ??= SmallCategories::ids( $minimum );
+		return $this->smallCategories ? [ 'exclude' => $this->smallCategories ] : [];
 	}
 
 	private function authorCount(): int {
@@ -1670,7 +1693,12 @@ XSL;
 		if ( ! in_array( $meta_key, self::WATCHED_META, true ) ) {
 			return false;
 		}
-		return '_thumbnail_id' !== $meta_key || $this->options->bool( 'sitemaps.images' );
+		return '_thumbnail_id' !== $meta_key || $this->listsImages();
+	}
+
+	/** Not while robots.txt keeps bots out of the uploads folder (0.7.44): the list would point them at files they may not load. */
+	private function listsImages(): bool {
+		return $this->options->bool( 'sitemaps.images' ) && ! $this->options->bool( 'robots.block_uploads' );
 	}
 
 	/**
@@ -1687,6 +1715,21 @@ XSL;
 		} elseif ( '' !== $taxonomy && in_array( $taxonomy, $this->taxonomies(), true ) ) {
 			$this->staleTax[ $taxonomy ] = true;
 			$this->scheduleFlush();
+		}
+	}
+
+	/**
+	 * Hooked to edited_term_taxonomy while small categories are hidden: core
+	 * has recounted a category's posts, which can move it over or under the
+	 * limit with no other hook (moving a published post to another category).
+	 *
+	 * @param mixed $tt_id    Unused.
+	 * @param mixed $taxonomy Taxonomy slug.
+	 */
+	public function onTermCounted( $tt_id, $taxonomy = '' ): void {
+		if ( 'category' === $taxonomy ) {
+			$this->smallCategories = null;
+			$this->onTermChanged( 0, $tt_id, $taxonomy );
 		}
 	}
 

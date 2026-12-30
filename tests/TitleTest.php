@@ -119,8 +119,7 @@ final class TitleTest extends TestCase {
 
 	public function testAnImportedDescriptionHasItsVariablesFilledIn(): void {
 		Functions\when( 'strip_shortcodes' )->returnArg( 1 );
-		Functions\when( 'get_the_excerpt' )->justReturn( 'The excerpt.' );
-		$this->queried = new WP_Post( [ 'post_title' => 'Hello', 'post_content' => 'x' ] );
+		$this->queried = new WP_Post( [ 'post_title' => 'Hello', 'post_content' => 'x', 'post_excerpt' => 'The excerpt.' ] );
 
 		self::assertSame( 'The excerpt.', $this->description( '%excerpt%' ), "Yoast's %%excerpt%% comes over as %excerpt%" );
 		self::assertSame( 'Hello – Site', $this->description( '%title% %sep% %sitename%' ) );

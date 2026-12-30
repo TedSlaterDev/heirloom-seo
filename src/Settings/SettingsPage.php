@@ -9,7 +9,9 @@ use OrchardGrove\HeirloomSeo\Migration\Yoast;
 use OrchardGrove\HeirloomSeo\Modules\Ai\Crawlers;
 use OrchardGrove\HeirloomSeo\Modules\Ai\LlmsTxt;
 use OrchardGrove\HeirloomSeo\Modules\IndexNow\IndexNow;
+use OrchardGrove\HeirloomSeo\Modules\Robots\UploadsBlock;
 use OrchardGrove\HeirloomSeo\Modules\Sitemaps\Sitemaps;
+use OrchardGrove\HeirloomSeo\Support\SmallCategories;
 use OrchardGrove\HeirloomSeo\Support\FileCache;
 use OrchardGrove\HeirloomSeo\Support\Text;
 use OrchardGrove\HeirloomSeo\Support\Visibility;
@@ -395,16 +397,13 @@ final class SettingsPage implements ModuleInterface {
 				break;
 
 			case 'robots':
-				if ( file_exists( ABSPATH . 'robots.txt' ) ) {
-					echo '<tr><td colspan="2"><div class="hseo-inline-notice">'
-						. esc_html__( 'A physical robots.txt file exists in your site root. Web servers serve that file directly, so the additions below (and the automatic sitemap line) are ignored until you remove it. Heirloom never overwrites your file.', 'heirloom-seo' )
-						. '</div></td></tr>';
-				}
+				$this->physicalRobotsNotice( __( 'A physical robots.txt file exists in your site root. Web servers serve that file directly, so the uploads box and the additions below (and the automatic sitemap line) are ignored until you remove it. Heirloom never overwrites your file.', 'heirloom-seo' ) );
 				$this->checkboxRow( __( 'Author archives', 'heirloom-seo' ), 'robots.noindex_author', __( 'noindex author archives', 'heirloom-seo' ) );
 				$this->checkboxRow( __( 'Date archives', 'heirloom-seo' ), 'robots.noindex_date', __( 'noindex date archives', 'heirloom-seo' ) );
 				$this->checkboxRow( __( 'Search results', 'heirloom-seo' ), 'robots.noindex_search', __( 'noindex search results', 'heirloom-seo' ) );
 				$this->checkboxRow( __( 'Tag archives', 'heirloom-seo' ), 'robots.noindex_tag', __( 'noindex tag archives', 'heirloom-seo' ) );
 				$this->checkboxRow( __( 'Paginated pages', 'heirloom-seo' ), 'robots.noindex_paginated', __( 'noindex page 2, 3, …', 'heirloom-seo' ) );
+				$this->smallCategoriesRow();
 				$this->selectRow( __( 'Max image preview', 'heirloom-seo' ), 'robots.max_image_preview', [
 					'none'     => 'none',
 					'standard' => 'standard',
@@ -412,13 +411,16 @@ final class SettingsPage implements ModuleInterface {
 				] );
 				$this->inputRow( __( 'Max snippet', 'heirloom-seo' ), 'robots.max_snippet', 'number', '-1' );
 				$this->inputRow( __( 'Max video preview', 'heirloom-seo' ), 'robots.max_video_preview', 'number', '-1' );
+				$this->uploadsRow();
 				$this->textareaRow( __( 'robots.txt additions', 'heirloom-seo' ), 'robots.robots_txt', __( 'Appended to the virtual robots.txt. The sitemap line is added automatically.', 'heirloom-seo' ) );
 				break;
 
 			case 'sitemaps':
 				$this->checkboxRow( __( 'XML sitemap', 'heirloom-seo' ), 'sitemaps.enabled', __( 'Enable the sitemap at /sitemap.xml', 'heirloom-seo' ) );
 				$this->checkboxRow( __( 'Google News', 'heirloom-seo' ), 'sitemaps.news_enabled', __( 'Enable /news-sitemap.xml', 'heirloom-seo' ) );
-				$this->checkboxRow( __( 'Images', 'heirloom-seo' ), 'sitemaps.images', __( 'Include image entries', 'heirloom-seo' ) );
+				$this->checkboxRow( __( 'Images', 'heirloom-seo' ), 'sitemaps.images', $this->options->bool( 'robots.block_uploads' )
+					? __( 'Include image entries (has no effect while the Robots tab keeps bots away from uploaded files)', 'heirloom-seo' )
+					: __( 'Include image entries', 'heirloom-seo' ) );
 				$this->checkboxRow( __( 'Authors', 'heirloom-seo' ), 'sitemaps.authors', __( 'Include author archives', 'heirloom-seo' ) );
 				$this->inputRow( __( 'URLs per page', 'heirloom-seo' ), 'sitemaps.per_page', 'number', '1000' );
 				$this->help( __( 'Google News — what counts as news (drives the News sitemap and NewsArticle schema)', 'heirloom-seo' ) );
@@ -482,6 +484,7 @@ final class SettingsPage implements ModuleInterface {
 				$this->aiPreviewLinks();
 
 				$this->help( __( 'AI crawler access (robots.txt)', 'heirloom-seo' ) );
+				$this->physicalRobotsNotice( __( 'A physical robots.txt file exists in your site root. Web servers serve that file directly, so the boxes checked below have no effect while it is there. To block these crawlers, add the rules to that file. Heirloom never overwrites it.', 'heirloom-seo' ) );
 				$this->renderBotCheckboxes();
 				break;
 
@@ -491,6 +494,7 @@ final class SettingsPage implements ModuleInterface {
 					'parent' => __( 'Parent post', 'heirloom-seo' ),
 					'file'   => __( 'The file itself', 'heirloom-seo' ),
 				] );
+				$this->checkboxRow( __( 'Pictures in posts', 'heirloom-seo' ), 'media.fill_alt', __( 'Where a picture in a post has no alt text, show the one from the Media Library', 'heirloom-seo' ) );
 				$this->checkboxRow( __( 'RSS attribution', 'heirloom-seo' ), 'feed.rss_attribution', __( 'Append an attribution line to feed items', 'heirloom-seo' ) );
 				$this->textareaRow( __( 'RSS attribution text', 'heirloom-seo' ), 'feed.rss_text', __( 'Variables: %post_link% %site_link%', 'heirloom-seo' ), 2 );
 				$this->help( __( 'Breadcrumbs', 'heirloom-seo' ) );
@@ -709,11 +713,15 @@ final class SettingsPage implements ModuleInterface {
 		$before   = self::mergeDeep( $defaults, is_array( $before ) ? $before : [] );
 		$after    = self::mergeDeep( $defaults, is_array( $after ) ? $after : [] );
 
-		if ( self::changed( $before, $after, [ 'sitemaps.per_page', 'sitemaps.images', 'sitemaps.post_types' ] ) ) {
+		// Blocking the uploads folder (Robots tab) takes the images out of the sitemaps, like their own setting.
+		$lists  = static fn( array $settings ): bool => ! empty( $settings['sitemaps']['images'] ) && empty( $settings['robots']['block_uploads'] );
+		$images = $lists( $before ) !== $lists( $after );
+
+		if ( $images || self::changed( $before, $after, [ 'sitemaps.per_page', 'sitemaps.images', 'sitemaps.post_types' ] ) ) {
 			Sitemaps::markAllPagesChanged(); // Every post page's contents changed.
 		}
 		// The News rules only decide the News sitemap and whether the index lists it.
-		$purge = self::changed( self::without( $before, self::NEWS_SETTINGS ), self::without( $after, self::NEWS_SETTINGS ), [ 'sitemaps' ] );
+		$purge = $images || self::changed( self::without( $before, self::NEWS_SETTINGS ), self::without( $after, self::NEWS_SETTINGS ), [ 'sitemaps' ] );
 		if ( $purge ) {
 			FileCache::purge();
 		} elseif ( self::changed( $before, $after, self::NEWS_SETTINGS ) ) {
@@ -728,6 +736,9 @@ final class SettingsPage implements ModuleInterface {
 			}
 			if ( self::changed( $before, $after, [ 'robots.noindex_author' ] ) ) {
 				FileCache::markStale( 'index', ...FileCache::keys( 'sub_author_' ) );
+			}
+			if ( self::changed( $before, $after, [ 'robots.small_categories' ] ) ) {
+				FileCache::markStale( 'index', ...FileCache::keys( 'sub_tax_category_' ) );
 			}
 		}
 		if ( ! $purge && self::changed( $before, $after, [ 'ai' ] ) ) {
@@ -832,9 +843,11 @@ final class SettingsPage implements ModuleInterface {
 			'robots.noindex_search'          => 'bool',
 			'robots.noindex_tag'             => 'bool',
 			'robots.noindex_paginated'       => 'bool',
+			'robots.small_categories'        => 'intrange:0:1000',
 			'robots.max_snippet'             => 'int',
 			'robots.max_image_preview'       => 'enum:none,standard,large',
 			'robots.max_video_preview'       => 'int',
+			'robots.block_uploads'           => 'bool',
 			'robots.robots_txt'              => 'textarea',
 			'sitemaps.enabled'               => 'bool',
 			'sitemaps.news_enabled'          => 'bool',
@@ -844,6 +857,7 @@ final class SettingsPage implements ModuleInterface {
 			'sitemaps.news_exclude_categories' => 'slugs',
 			'sitemaps.news_exclude_tags'       => 'slugs',
 			'sitemaps.news_exclude_authors'    => 'slugs',
+			'media.fill_alt'                 => 'bool',
 			'redirects.attachments'          => 'bool',
 			'redirects.target'               => 'enum:parent,file',
 			'feed.rss_attribution'           => 'bool',
@@ -1008,6 +1022,13 @@ final class SettingsPage implements ModuleInterface {
 
 	private function maybeNotice(): void {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display-only.
+		if ( isset( $_GET['settings-updated'] ) ) {
+			// Core prints "Settings saved." itself only on pages under its own
+			// Settings menu. A tool's older notice may still be in the address.
+			settings_errors();
+			return;
+		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display-only.
 		if ( ! isset( $_GET['hseo_notice'] ) ) {
 			return;
 		}
@@ -1110,6 +1131,63 @@ final class SettingsPage implements ModuleInterface {
 		echo '</label></td></tr>';
 	}
 
+	/** The Robots tab's limit for small categories, with how many it hides now. */
+	private function smallCategoriesRow(): void {
+		$path    = 'robots.small_categories';
+		$id      = $this->id( $path );
+		$minimum = SmallCategories::minimum( $this->options );
+
+		echo '<tr><th scope="row"><label for="' . esc_attr( $id ) . '">' . esc_html__( 'Small categories', 'heirloom-seo' ) . '</label></th><td>';
+		$input = '<input type="number" id="' . esc_attr( $id ) . '" name="' . esc_attr( $this->name( $path ) ) . '" value="' . esc_attr( (string) $minimum ) . '" min="0" max="1000" step="1" class="small-text" aria-describedby="' . esc_attr( $id ) . '_help" />';
+		printf(
+			/* translators: %s: a number field. */
+			esc_html__( 'noindex categories with fewer than %s posts', 'heirloom-seo' ),
+			$input // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built escaped above.
+		);
+		echo '<div id="' . esc_attr( $id ) . '_help"><p class="description">' . esc_html__( '0 turns this off. A category page with two or three posts gives search engines little to rank. A hidden category also leaves the sitemap, and comes back by itself once it has enough posts. Readers still see it. Categories with subcategories are left alone.', 'heirloom-seo' ) . '</p>';
+		if ( $minimum > 0 ) {
+			echo '<p class="description"><strong>' . esc_html(
+				sprintf(
+					/* translators: 1: how many categories are hidden, 2: how many there are. */
+					__( 'Hidden now: %1$s of %2$s categories.', 'heirloom-seo' ),
+					number_format_i18n( count( SmallCategories::ids( $minimum ) ) ),
+					number_format_i18n( (int) wp_count_terms( [ 'taxonomy' => 'category', 'hide_empty' => false ] ) )
+				)
+			) . '</strong></p>';
+		}
+		echo '</div></td></tr>';
+	}
+
+	/** The Robots tab's box that keeps bots out of the uploads folder, with what it costs. */
+	private function uploadsRow(): void {
+		$id   = $this->id( 'robots.block_uploads' );
+		$name = $this->name( 'robots.block_uploads' );
+		$path = UploadsBlock::path();
+		$host = UploadsBlock::otherHost();
+
+		echo '<tr><th scope="row">' . esc_html__( 'Uploaded files', 'heirloom-seo' ) . '</th><td><label for="' . esc_attr( $id ) . '">';
+		echo '<input type="hidden" name="' . esc_attr( $name ) . '" value="0" />';
+		echo '<input type="checkbox" id="' . esc_attr( $id ) . '" name="' . esc_attr( $name ) . '" value="1" aria-describedby="' . esc_attr( $id ) . '_help" ' . checked( $this->options->bool( 'robots.block_uploads' ), true, false ) . ' /> ';
+		echo esc_html__( 'Keep bots away from images and other uploaded files', 'heirloom-seo' ) . '</label>';
+		echo '<div id="' . esc_attr( $id ) . '_help">';
+		echo '<p class="description">' . esc_html( sprintf(
+			/* translators: %s: the uploads folder's path, such as /wp-content/uploads/ */
+			__( 'Adds rules to robots.txt that shut out Google’s image crawler and ask every other bot to stay out of %s. Facebook, X and other link previews can still load your share images. Your sitemaps stop listing images.', 'heirloom-seo' ),
+			$path
+		) ) . '</p>';
+		echo '<p class="description"><strong>' . esc_html__( 'What it costs:', 'heirloom-seo' ) . '</strong> ' . esc_html__( 'Google can’t show your pictures, or a site icon you uploaded, in Search, Images or Discover. That can mean fewer visits.', 'heirloom-seo' ) . '</p>';
+		echo '<p class="description">' . esc_html__( 'robots.txt is a request. Well-behaved bots follow it; scrapers that ignore it have to be blocked by your host or firewall.', 'heirloom-seo' ) . '</p>';
+		echo '</div>';
+		if ( '' !== $host ) {
+			echo '<div class="hseo-inline-notice">' . esc_html( sprintf(
+				/* translators: %s: a host name, such as cdn.example.com */
+				__( 'Your uploads load from %s. That address has its own robots.txt, so this box can’t keep bots away from the files there.', 'heirloom-seo' ),
+				$host
+			) ) . '</div>';
+		}
+		echo '</td></tr>';
+	}
+
 	private function imageRow( string $label, string $path ): void {
 		$id  = $this->id( $path );
 		echo '<tr><th scope="row"><label for="' . esc_attr( $id ) . '">' . esc_html( $label ) . '</label></th><td>';
@@ -1208,6 +1286,21 @@ final class SettingsPage implements ModuleInterface {
 		echo '<tr><td colspan="2"><p class="description"><strong>' . esc_html( $text ) . '</strong></p></td></tr>';
 	}
 
+	/**
+	 * A warning row, only while a real robots.txt sits in the site root: the web
+	 * server answers with that file, so WordPress never builds the virtual one
+	 * and nothing Heirloom adds to it (the `robots_txt` filter) reaches a crawler.
+	 * Removing the file isn't always enough: some nginx setups answer any missing
+	 * .txt with their own 404, which crawlers read as "no rules".
+	 */
+	private function physicalRobotsNotice( string $text ): void {
+		if ( file_exists( ABSPATH . 'robots.txt' ) ) {
+			echo '<tr><td colspan="2"><div class="hseo-inline-notice">' . esc_html( $text ) . ' '
+				. esc_html__( 'If you do remove it, open /robots.txt right afterwards: some servers answer “Not Found” instead of asking WordPress, and crawlers then see no rules at all.', 'heirloom-seo' )
+				. '</div></td></tr>';
+		}
+	}
+
 	private function aiPreviewLinks(): void {
 		echo '<tr><th scope="row">' . esc_html__( 'Preview', 'heirloom-seo' ) . '</th><td>';
 		if ( Visibility::discouraged() ) {
@@ -1229,7 +1322,7 @@ final class SettingsPage implements ModuleInterface {
 		];
 
 		echo '<tr><td colspan="2">';
-		echo '<p class="description">' . esc_html__( 'Checked crawlers get a Disallow rule in robots.txt. Only effective when no physical robots.txt exists.', 'heirloom-seo' ) . '</p>';
+		echo '<p class="description">' . esc_html__( 'Checked crawlers get a Disallow rule in robots.txt.', 'heirloom-seo' ) . '</p>';
 		echo '<input type="hidden" name="' . esc_attr( $name ) . '" value="__none__" />';
 
 		echo '<p class="hseo-bot-presets">';

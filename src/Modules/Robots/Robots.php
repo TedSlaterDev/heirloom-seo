@@ -8,6 +8,7 @@ use OrchardGrove\HeirloomSeo\ModuleInterface;
 use OrchardGrove\HeirloomSeo\Modules\Authors\Authors;
 use OrchardGrove\HeirloomSeo\PageType;
 use OrchardGrove\HeirloomSeo\Settings\Options;
+use OrchardGrove\HeirloomSeo\Support\SmallCategories;
 use OrchardGrove\HeirloomSeo\Support\TermMeta;
 
 defined( 'ABSPATH' ) || exit;
@@ -22,6 +23,7 @@ final class Robots implements ModuleInterface {
 	public function register(): void {
 		add_filter( 'wp_robots', [ $this, 'filterRobots' ] );
 		add_filter( 'robots_txt', [ $this, 'filterRobotsTxt' ], 10, 2 );
+		add_filter( 'robots_txt', [ $this, 'blockUploads' ], PHP_INT_MAX ); // Last: it needs every bot the file names.
 	}
 
 	/**
@@ -105,6 +107,9 @@ final class Robots implements ModuleInterface {
 			if ( $term && TermMeta::isNoindex( $term ) ) {
 				return true; // The term's own "Hide this archive from search engines" box (0.7.34).
 			}
+			if ( $term && SmallCategories::isSmall( $term, SmallCategories::minimum( $this->options ) ) ) {
+				return true;
+			}
 		}
 		if ( $context->isPaged() && $this->options->bool( 'robots.noindex_paginated' ) ) {
 			return true;
@@ -128,5 +133,11 @@ final class Robots implements ModuleInterface {
 		}
 
 		return $output;
+	}
+
+	/** @param mixed $output */
+	public function blockUploads( $output ): string {
+		$output = (string) $output;
+		return $this->options->bool( 'robots.block_uploads' ) ? UploadsBlock::apply( $output, UploadsBlock::path() ) : $output;
 	}
 }

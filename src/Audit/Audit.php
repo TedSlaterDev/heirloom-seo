@@ -8,6 +8,7 @@ use OrchardGrove\HeirloomSeo\Modules\Sitemaps\Sitemaps;
 use OrchardGrove\HeirloomSeo\Settings\Options;
 use OrchardGrove\HeirloomSeo\Support\FileCache;
 use OrchardGrove\HeirloomSeo\Support\Visibility;
+use WP_Post;
 use WP_Query;
 
 defined( 'ABSPATH' ) || exit;
@@ -113,6 +114,10 @@ final class Audit {
 			];
 		}
 
+		if ( $this->frontPageIsHome() ) {
+			$out[] = [ 'status' => 'warn', 'label' => __( 'Front page title', 'heirloom-seo' ), 'detail' => __( 'Your front page’s title starts with “Home”, so that is the first thing people read in search results. Give the page an SEO title that says who you are, or take %title% out of the front page format on the Titles tab.', 'heirloom-seo' ) ];
+		}
+
 		if ( $this->options->bool( 'sitemaps.enabled' ) && ! $discouraged ) {
 			$out = array_merge( $out, $this->sitemapChecks() );
 		}
@@ -182,6 +187,8 @@ final class Audit {
 			}
 		}
 
+		$out = array_merge( $out, $this->otherAddressCheck() );
+
 		$key = $this->options->str( 'indexnow.key' );
 		if ( $this->options->bool( 'indexnow.enabled' ) && '' !== $key ) {
 			$key_url  = home_url( '/' . $key . '.txt' );
@@ -196,9 +203,130 @@ final class Audit {
 		return $out;
 	}
 
+	/**
+	 * www.example.com for a site at example.com, and the other way round
+	 * (0.7.46): people type and link to both. '' when the site has no such twin:
+	 * a subdomain, an IP address, a name that only works on one computer.
+	 */
+	public static function otherHost( string $host ): string {
+		$host = strtolower( $host );
+		if ( '' === $host || ! str_contains( $host, '.' ) || preg_match( '~^[\d.]+$|:|\.(?:local|localhost|test|example|invalid|internal)$~', $host ) ) {
+			return '';
+		}
+		if ( str_starts_with( $host, 'www.' ) ) {
+			return substr( $host, 4 );
+		}
+		$labels = explode( '.', $host );
+		// example.com, or example.co.uk: a country's two-letter ending after a short second level.
+		$bare = 2 === count( $labels ) || ( 3 === count( $labels ) && 2 === strlen( $labels[2] ) && strlen( $labels[1] ) <= 3 );
+		return $bare ? 'www.' . $host : '';
+	}
+
+	/** @return array<int,array{status:string,label:string,detail:string}> */
+	private function otherAddressCheck(): array {
+		$home  = home_url( '/' );
+		$host  = (string) wp_parse_url( $home, PHP_URL_HOST );
+		$other = self::otherHost( $host );
+		if ( '' === $other || wp_parse_url( $home, PHP_URL_PORT ) ) {
+			return [];
+		}
+		$label    = __( 'The other address', 'heirloom-seo' );
+		$response = wp_remote_get( ( (string) wp_parse_url( $home, PHP_URL_SCHEME ) ) . '://' . $other . '/', [ 'timeout' => 8, 'redirection' => 0 ] );
+		if ( is_wp_error( $response ) ) {
+			return [ [ 'status' => 'warn', 'label' => $label, 'detail' => sprintf( /* translators: 1: the other address, such as www.example.com, 2: the site's address, 3: the error. */ __( '%1$s didn’t answer, so anyone who types or links to it gets an error instead of your site. Add a DNS record for it, and have it redirect to %2$s. (%3$s)', 'heirloom-seo' ), $other, $host, $response->get_error_message() ) ] ];
+		}
+		$code = (int) wp_remote_retrieve_response_code( $response );
+		$to   = $code >= 300 && $code < 400 ? (string) wp_parse_url( (string) wp_remote_retrieve_header( $response, 'location' ), PHP_URL_HOST ) : '';
+		if ( strtolower( $to ) === strtolower( $host ) ) {
+			return [ [ 'status' => 'ok', 'label' => $label, 'detail' => sprintf( /* translators: 1: www.example.com, 2: example.com. */ __( '%1$s redirects to %2$s.', 'heirloom-seo' ), $other, $host ) ] ];
+		}
+		if ( in_array( $code, [ 401, 403, 429, 503 ], true ) ) {
+			return [ [ 'status' => 'info', 'label' => $label, 'detail' => sprintf( /* translators: 1: www.example.com, 2: HTTP code. */ __( '%1$s answered HTTP %2$d to this check, which a firewall can cause. Open it in a browser: it should send you to your site.', 'heirloom-seo' ), $other, $code ) ] ];
+		}
+		return [ [ 'status' => 'warn', 'label' => $label, 'detail' => sprintf( /* translators: 1: www.example.com, 2: HTTP code, 3: example.com. */ __( '%1$s answers (HTTP %2$d) without redirecting to %3$s. Set up a 301 redirect, so readers and links end up at one address.', 'heirloom-seo' ), $other, $code, $host ) ] ];
+	}
+
+	/** Whether a static front page's title in search results begins with "Home" (0.7.46). */
+	private function frontPageIsHome(): bool {
+		$id   = 'page' === get_option( 'show_on_front' ) ? (int) get_option( 'page_on_front' ) : 0;
+		$page = $id > 0 ? get_post( $id ) : null;
+		if ( ! $page instanceof WP_Post ) {
+			return false;
+		}
+		$title = (string) get_post_meta( $id, '_heirloom_seo_title', true );
+		$title = '' !== $title ? $title : $this->options->str( 'titles.front' );
+		$title = str_replace( '%title%', $page->post_title, $title );
+		return 1 === preg_match( '~^\s*home\s*(?:page)?\s*(?:%|[-–—|:·•»]|$)~iu', $title );
+	}
+
+	/**
+	 * Published pages the sitemap lists that look like leftovers (0.7.46), each
+	 * as “Title” (reason).
+	 *
+	 * @return string[]
+	 */
+	private function strayPages(): array {
+		if ( ! $this->options->bool( 'sitemaps.enabled' ) || ! in_array( 'page', $this->options->arr( 'sitemaps.post_types' ) ?: [ 'page' ], true ) ) {
+			return [];
+		}
+		global $wpdb;
+		$rows = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- "Run full scan" and WP-CLI only.
+			"SELECT p.ID, p.post_title, p.post_name, LEFT(p.post_content, 2000) AS post_content
+			FROM {$wpdb->posts} p
+			LEFT JOIN {$wpdb->postmeta} n ON n.post_id = p.ID AND n.meta_key = '_heirloom_seo_noindex' AND n.meta_value NOT IN ('', '0')
+			LEFT JOIN {$wpdb->postmeta} t ON t.post_id = p.ID AND t.meta_key = '_wp_page_template' AND t.meta_value NOT IN ('', 'default')
+			WHERE p.post_type = 'page' AND p.post_status = 'publish' AND p.post_password = '' AND n.meta_id IS NULL AND t.meta_id IS NULL
+			ORDER BY p.ID LIMIT 1000"
+		);
+		$keep = [ (int) get_option( 'page_on_front' ), (int) get_option( 'page_for_posts' ), (int) get_option( 'wp_page_for_privacy_policy' ), (int) get_option( 'woocommerce_shop_page_id' ) ];
+		$why  = [
+			'test'    => __( 'a test page', 'heirloom-seo' ),
+			'payment' => __( 'a payment or account page', 'heirloom-seo' ),
+			'empty'   => __( 'almost empty', 'heirloom-seo' ),
+		];
+		$out  = [];
+		foreach ( $rows as $row ) {
+			$reason = in_array( (int) $row->ID, $keep, true ) ? '' : self::strayReason( (string) $row->post_title, (string) $row->post_name, (string) $row->post_content );
+			if ( '' !== $reason ) {
+				$out[] = '“' . ( '' !== trim( (string) $row->post_title ) ? wp_strip_all_tags( (string) $row->post_title ) : '/' . $row->post_name . '/' ) . '” (' . $why[ $reason ] . ')';
+			}
+		}
+		return $out;
+	}
+
+	/** 'test', 'payment', 'empty', or '' for a page that looks meant to be found. */
+	public static function strayReason( string $title, string $slug, string $content ): string {
+		$name = strtolower( trim( $title ) );
+		if ( preg_match( '~^(?:test(?:ing)?(?:[ -]?(?:page|post))?|sample page|hello world!?|untitled|lorem ipsum)(?:\s*\d+)?$~', $name )
+			|| preg_match( '~^(?:test(?:ing)?(?:-page)?|sample-page|untitled|elementor-\d+)(?:-\d+)?$~', $slug ) ) {
+			return 'test';
+		}
+		if ( preg_match( '~^(?:payment|purchase|order|donation|transaction|checkout)-(?:confirmation|confirmed|failed|failure|success|successful|received|receipt|complete|completed|cancell?ed)(?:-\d+)?$|^(?:checkout|cart|my-account|log-?in|register|lost-password|reset-password)(?:-\d+)?$~', $slug ) ) {
+			return 'payment';
+		}
+		// A block, a shortcode, a form or a picture can be the whole page.
+		$builds = preg_match( '~<!-- wp:(?!paragraph|heading|spacer|separator|freeform|group|columns?)|\[[a-z]|<(?:form|iframe|script|img|video|audio|object|embed)\b~i', $content );
+		$text   = trim( (string) preg_replace( '~\s+~', ' ', wp_strip_all_tags( $content ) ) );
+		return ! $builds && ( function_exists( 'mb_strlen' ) ? mb_strlen( $text ) : strlen( $text ) ) < 25 ? 'empty' : '';
+	}
+
 	/** @return array<int,array{status:string,label:string,detail:string}> */
 	public function contentChecks(): array {
 		$out = [];
+
+		$stray = $this->strayPages();
+		$out[] = $stray
+			? [
+				'status' => 'warn',
+				'label'  => __( 'Pages not meant for search', 'heirloom-seo' ),
+				'detail' => sprintf(
+					/* translators: 1: count, 2: page titles, each with a reason in brackets. */
+					_n( '%1$d page in your sitemap doesn’t look meant for search engines: %2$s. Move it to drafts, or tick “noindex” in its Heirloom SEO box.', '%1$d pages in your sitemap don’t look meant for search engines: %2$s. Move them to drafts, or tick “noindex” in their Heirloom SEO box.', count( $stray ), 'heirloom-seo' ),
+					count( $stray ),
+					implode( ', ', array_slice( $stray, 0, 8 ) ) . ( count( $stray ) > 8 ? ' …' : '' )
+				),
+			]
+			: [ 'status' => 'ok', 'label' => __( 'Pages not meant for search', 'heirloom-seo' ), 'detail' => __( 'No test, near-empty or payment pages found in the sitemap.', 'heirloom-seo' ) ];
 
 		$dupes = $this->duplicateTitles();
 		$out[] = $dupes

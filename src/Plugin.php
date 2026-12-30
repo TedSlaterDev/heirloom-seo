@@ -3,6 +3,8 @@ declare( strict_types=1 );
 
 namespace OrchardGrove\HeirloomSeo;
 
+use OrchardGrove\HeirloomSeo\Assistant\Ajax as AssistantAjax;
+use OrchardGrove\HeirloomSeo\Assistant\Screen as AssistantScreen;
 use OrchardGrove\HeirloomSeo\Admin\AuthorFields;
 use OrchardGrove\HeirloomSeo\Admin\Metabox;
 use OrchardGrove\HeirloomSeo\Admin\TermFields;
@@ -101,6 +103,8 @@ final class Plugin {
 			$modules[] = new TermFields();
 			$modules[] = new Ajax();
 			$modules[] = new Screen( $o );
+			$modules[] = new AssistantAjax();
+			$modules[] = new AssistantScreen( $o );
 		}
 
 		foreach ( $modules as $module ) {

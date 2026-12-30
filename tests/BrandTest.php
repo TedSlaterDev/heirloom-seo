@@ -7,7 +7,7 @@ use Brain\Monkey\Functions;
 use OrchardGrove\HeirloomSeo\Settings\Brand;
 
 /**
- * The admin screens' header and menu icon (0.7.30 rebrand).
+ * The admin screens' header and menu icon (0.7.30; the current artwork since 0.7.43).
  */
 final class BrandTest extends TestCase {
 
@@ -24,9 +24,9 @@ final class BrandTest extends TestCase {
 
 		$this->assertSame( 1, substr_count( $html, '<h1' ), 'one h1 per screen' );
 		$this->assertMatchesRegularExpression( '#<h1 class="hseo-title"><img [^>]*alt="Heirloom SEO"[^>]*> <span class="hseo-screen">SEO Health</span></h1>#', $html );
-		// The kit's minimum width for the full logo is 220 px; the width/height attributes reserve the space.
+		// The kit asks for 224-240 px; the width/height attributes reserve the space.
 		$this->assertStringContainsString( 'src="' . HEIRLOOM_SEO_URL . 'assets/admin/logo.svg?ver=' . HEIRLOOM_SEO_VERSION . '"', $html );
-		$this->assertStringContainsString( 'width="224" height="56"', $html );
+		$this->assertStringContainsString( 'width="224" height="41"', $html );
 		$this->assertStringContainsString( '<p class="hseo-tagline">Practical diagnostics — no score, no gimmicks.</p>', $html );
 		$this->assertStringContainsString( '<span class="hseo-version">v' . HEIRLOOM_SEO_VERSION . '</span>', $html );
 		$this->assertStringContainsString( '<hr class="wp-header-end" />', $html, 'WordPress puts admin notices after this marker' );
@@ -43,9 +43,11 @@ final class BrandTest extends TestCase {
 
 	public function test_logo_file_matches_the_size_the_header_reserves(): void {
 		$svg = (string) file_get_contents( dirname( __DIR__ ) . '/assets/admin/logo.svg' );
-		$this->assertMatchesRegularExpression( '#<svg [^>]*viewBox="40 44 1231 306"#', $svg );
-		$this->assertEqualsWithDelta( 224 / 56, 1231 / 306, 0.03, 'the img width/height keep the logo\'s proportions' );
+		$this->assertMatchesRegularExpression( '#<svg [^>]*viewBox="0 0 661 122"#', $svg );
+		$this->assertEqualsWithDelta( 224 / 41, 661 / 122, 0.05, 'the img width/height keep the logo\'s proportions' );
 		$this->assertDoesNotMatchRegularExpression( '#<(image|text|script)\b#', $svg, 'outlined artwork only' );
+		preg_match_all( '/fill="([^"]+)"/', $svg, $fills );
+		$this->assertEqualsCanonicalizing( [ '#172D27', '#C33820' ], array_values( array_unique( $fills[1] ) ), 'the brand\'s Ink and Tomato, nothing left of an older logo' );
 	}
 
 	public function test_menu_icon_is_one_grey_tomato_wordpress_can_repaint(): void {
@@ -53,12 +55,12 @@ final class BrandTest extends TestCase {
 		$this->assertStringStartsWith( 'data:image/svg+xml;base64,', $uri );
 		$svg = (string) base64_decode( substr( $uri, strlen( 'data:image/svg+xml;base64,' ) ), true );
 
-		$this->assertStringStartsWith( '<svg xmlns="http://www.w3.org/2000/svg" viewBox="34 32 448 448">', $svg );
+		$this->assertStringStartsWith( '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">', $svg );
 		$this->assertSame( 2, substr_count( $svg, '<path ' ), 'fruit and foliage' );
 		// svg-painter swaps exactly this grey for the colour scheme's; any other colour would stay put.
 		preg_match_all( '/fill="([^"]+)"/', $svg, $fills );
 		$this->assertSame( [ '#a7aaad', '#a7aaad' ], $fills[1] );
-		// The highlight is a hole in the fruit, not a cream shape.
+		// The braces and the seed are holes in the fruit, not light shapes.
 		$this->assertStringContainsString( 'fill-rule="evenodd"', $svg );
 		$this->assertNotFalse( simplexml_load_string( $svg ), 'well-formed SVG' );
 	}

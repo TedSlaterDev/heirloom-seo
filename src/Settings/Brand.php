@@ -8,38 +8,37 @@ defined( 'ABSPATH' ) || exit;
 /**
  * Heirloom SEO's own look on its admin screens (Settings, SEO Health): the
  * tomato logo as the heading, the screen's name, the tagline and version,
- * and the admin menu's icon. Colours are the brand's olive #30402A, tomato
- * #CD462B and cream #F7F2E4 (assets/admin/admin.css). Nothing here reaches
+ * and the admin menu's icon. Colours are the brand's Ink #172D27, Tomato
+ * #C33820 and Paper #F9F6ED (assets/admin/admin.css). Nothing here reaches
  * the site's front end, which stays free of Heirloom CSS and JavaScript.
  */
 final class Brand {
 
 	/**
-	 * The tomato drawn for small sizes (the brand kit's 16 px master: a
-	 * thicker, shorter stem and simpler leaves), fruit then foliage, with the
-	 * highlight cut out of the fruit. Grid: viewBox 34 32 448 448.
+	 * The tomato drawn for small sizes (the brand kit's Icons/admin.svg:
+	 * heavier braces and a simpler stem), fruit then foliage. The braces and
+	 * the seed between them are holes in the fruit. Grid: viewBox 0 0 128 128.
 	 */
 	private const TOMATO_SMALL = [
-		'M248 187c-30-7-46-22-79-22-78 0-130 55-133 124-4 67 30 130 90 154 38 14 78 6 108-8 13-6 27-4 43 5 57 26 121 7 160-35 41-46 53-111 37-158-18-54-61-83-104-79-39 1-63 23-92 26-12 1-21-2-30-7m-51 15c-69 9-104 47-104 92 0 38 19 70 51 90-26-40-28-73-14-106 12-31 36-55 67-76',
-		'M254 180c-26-16-43-26-70-30-38-4-65-21-77-46 39 6 59 5 85 15 24 9 40 24 54 38-3-39 7-71 30-88 14-10 35-11 53-5l-2 23c-20-7-32-1-41 11-10 15-12 32-10 51 24-31 52-42 84-37 28 4 49 4 73-7-17 36-45 56-83 60-33 3-51 8-72 19Z',
+		'M64 47 C50 39 33 33 22 43 C5 46 -1 63 4 82 Q6 94 15 99 Q22 112 36 112 Q47 120 64 118 Q81 120 92 112 Q106 112 113 99 Q122 94 124 82 C129 63 123 46 106 43 C95 33 78 39 64 47ZM52 52 Q30 49 28 65 Q26 73 18 74 L18 82 Q26 83 28 91 Q30 107 52 105 L52 99 Q41 99 41 90 Q40 81 32 78 Q40 75 41 66 Q41 57 52 58ZM76 52Q98 49 100 65Q102 73 110 74V82Q102 83 100 91Q98 107 76 105V99Q87 99 87 90Q88 81 96 78Q88 75 87 66Q87 57 76 58V52ZM73 59 Q50 72 51 87 C53 105 75 102 77 86 Q78 74 73 59Z',
+		'M64 36 C51 29 27 34 17 12 C34 20 45 11 57 23 C59 9 71 0 89 6 L86 15 C76 12 69 18 69 24 C78 16 97 20 110 10 C104 28 86 29 64 36Z',
 	];
 
 	/**
-	 * The horizontal logo (assets/admin/logo.svg, viewBox 1231 × 306) is shown
-	 * 224 px wide: the brand kit's minimum for the full logo is 220 px, below
-	 * which the "SEO" under the name gets too small to read.
+	 * The horizontal logo (assets/admin/logo.svg, viewBox 661 × 122), shown at
+	 * 224 px wide: the brand kit asks for 224–240 px.
 	 */
 	private const LOGO_W = 224;
-	private const LOGO_H = 56;
+	private const LOGO_H = 41;
 
 	/**
 	 * The admin menu's icon: the small tomato in the menu's grey; WordPress
 	 * repaints the fill for each admin colour scheme and on hover.
 	 */
 	public static function menuIcon(): string {
-		$svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="34 32 448 448">'
+		$svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">'
 			. '<path fill="#a7aaad" fill-rule="evenodd" d="' . self::TOMATO_SMALL[0] . '"/>'
-			. '<path fill="#a7aaad" d="' . self::TOMATO_SMALL[1] . '"/>'
+			. '<path fill="#a7aaad" fill-rule="evenodd" d="' . self::TOMATO_SMALL[1] . '"/>'
 			. '</svg>';
 		return 'data:image/svg+xml;base64,' . base64_encode( $svg ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- how WordPress takes an SVG menu icon.
 	}

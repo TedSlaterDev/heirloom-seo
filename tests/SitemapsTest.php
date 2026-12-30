@@ -1077,6 +1077,34 @@ final class SitemapsTest extends TestCase {
 			self::assertTrue( $this->isStale( 'sub_pt_post_1' ), key( $change ) );
 			self::assertGreaterThanOrEqual( $t0, $this->lastmod( '_all' ), key( $change ) . ' changed every page' );
 		}
+
+		// 0.7.44: blocking the uploads folder takes the images out, so it counts the same, unless they weren't listed.
+		$fresh();
+		SettingsPage::onSettingsWritten( $defaults, $with( [ 'robots' => [ 'block_uploads' => true ] ] ) );
+		self::assertTrue( $this->isStale( 'sub_pt_post_1' ), 'block_uploads' );
+		self::assertArrayHasKey( '_all', $this->store[ Sitemaps::LASTMOD_OPTION ] );
+		$fresh();
+		$no_images = [ 'sitemaps' => [ 'images' => false ] ];
+		SettingsPage::onSettingsWritten( $with( $no_images ), $with( $no_images + [ 'robots' => [ 'block_uploads' => true ] ] ) );
+		self::assertTrue( $this->isFresh( 'sub_pt_post_1' ), 'block_uploads without listed images' );
+	}
+
+	/** 0.7.44: robots.txt shuts bots out of the uploads folder, so the sitemap doesn't send them there. */
+	public function test_blocking_uploads_takes_the_images_out_of_post_pages(): void {
+		$this->seed( 3 );
+		$this->thumbs = [ 101 => 900 ];
+		$open         = $this->sitemaps()->respond( 'sub', 'pt_post', 1 )['body'];
+		self::assertStringContainsString( '<image:loc>', $open );
+
+		FileCache::purge();
+		$this->store[ Options::OPTION ]['robots']['block_uploads'] = true;
+		$closed = $this->sitemaps()->respond( 'sub', 'pt_post', 1 )['body'];
+		self::assertStringNotContainsString( 'image', $closed );
+		self::assertSame( substr_count( $open, '<loc>' ), substr_count( $closed, '<loc>' ), 'the same posts' );
+
+		$sm = $this->sitemaps();
+		$sm->onPostMetaChanged( 2, 102, '_thumbnail_id' );
+		self::assertSame( [], $this->shutdown, 'a new featured image changes nothing in it' );
 	}
 
 	// --- F7: warm-up and narrower invalidation ---------------------------

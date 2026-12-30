@@ -71,12 +71,34 @@ if ( ! class_exists( 'WP_Term' ) ) {
 		public string $slug      = '';
 		public string $taxonomy  = 'category';
 		public int $parent       = 0;
+		public int $count        = 0;
+		public string $description = '';
 
 		/** @param array<string,mixed> $props */
 		public function __construct( array $props = [] ) {
 			foreach ( $props as $key => $value ) {
 				$this->$key = $value;
 			}
+		}
+	}
+}
+
+// Minimal WP_Error.
+if ( ! class_exists( 'WP_Error' ) ) {
+	// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound
+	class WP_Error {
+		public function __construct( private string $code = '', private string $message = '', private mixed $data = null ) {}
+
+		public function get_error_code(): string {
+			return $this->code;
+		}
+
+		public function get_error_message(): string {
+			return $this->message;
+		}
+
+		public function get_error_data(): mixed {
+			return $this->data;
 		}
 	}
 }
